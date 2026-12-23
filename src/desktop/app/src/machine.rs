@@ -449,8 +449,10 @@ mod tests {
     fn starts_meets_the_guest_and_stops_cleanly() {
         let work = scratch("clean");
         let (m, recorder) = machine(&work, Duration::from_secs(20));
-        m.start(&fake_plan(&work, "normal")).unwrap();
-        assert!(m.start(&fake_plan(&work, "normal")).is_err(), "a second start is refused");
+        // one plan: on Windows each fake_plan() picks new ports and rewrites fake-qemu.json under the running fake
+        let plan = fake_plan(&work, "normal");
+        m.start(&plan).unwrap();
+        assert!(m.start(&plan).is_err(), "a second start is refused");
         let current = wait_for(&m, "the status report", |s| s.state == "running" && s.guest.status["kind"] == "status");
         assert_eq!(current.guest.hello["package"], "1.0.1-1");
         assert_eq!(current.guest.status["desktop"], "ready");
