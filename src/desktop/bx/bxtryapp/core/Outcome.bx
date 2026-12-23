@@ -1,0 +1,42 @@
+/**
+ * What a command returns, as in bxos (bxos.core.Outcome): a result or an error, which the router turns into the envelope.
+ */
+class {
+
+	/**
+	 * Records a result.
+	 *
+	 * @param data The data for the envelope.
+	 * @param code The exit code name: ok or negative.
+	 * @param warnings Warnings for the envelope.
+	 *
+	 * @return { call: "say", code, data, warnings }.
+	 */
+	static function say( data, code = "ok", warnings = [] ) {
+		return { call: "say", code: arguments.code, data: arguments.data, warnings: arguments.warnings };
+	}
+
+	/**
+	 * Records an error.
+	 *
+	 * @param code The exit code name: usage, precondition, failed or internal.
+	 * @param message The message.
+	 *
+	 * @return { call: "fail", code, message }.
+	 */
+	static function fail( code, message ) {
+		return { call: "fail", code: arguments.code, message: arguments.message };
+	}
+
+	/**
+	 * The exit number of a code name. The numbers are those of bxos: 0 ok, 1 negative, 2 usage, 4 precondition, 6 failed, 9 internal.
+	 *
+	 * @param code The code name.
+	 *
+	 * @return The number; 9 for a name it does not know.
+	 */
+	static function exitOf( code ) {
+		var codes = { ok: 0, negative: 1, usage: 2, precondition: 4, failed: 6, internal: 9 };
+		return codes.keyExists( arguments.code ) ? codes[ arguments.code ] : 9;
+	}
+}

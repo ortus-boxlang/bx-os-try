@@ -20,7 +20,9 @@ import sys
 import tokenize
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SKIP_DIRS = {".git", ".cache", "artifacts", "dist", "node_modules", "site", "target", ".bxsites"}
+SKIP_DIRS = {".git", ".cache", "artifacts", "dist", "node_modules", "site", "target", ".bxsites", "gen"}
+# written by npm, which keeps its own layout (src/desktop)
+SKIP_NAMES = {"package-lock.json"}
 # src/resources and tests/resources only hold links to folders formatted on their own
 # assets/mpv is third-party code (uosc, thumbfast) copied unchanged, so it keeps its upstream layout
 SKIP_PATHS = {os.path.join("src", "resources"), os.path.join("tests", "resources"), os.path.join("assets", "mpv")}
@@ -59,7 +61,7 @@ def files(args):
 						 and not os.path.islink(os.path.join(base, d)))
 		for n in sorted(names):
 			p = os.path.join(base, n)
-			if not os.path.islink(p) and kind(p):
+			if n not in SKIP_NAMES and not os.path.islink(p) and kind(p):
 				out.append(p)
 	return out
 

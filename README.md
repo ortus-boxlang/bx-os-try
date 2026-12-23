@@ -80,17 +80,20 @@ bash tests/guest/native-test.sh dist/bxos-try
 
 CI (`.github/workflows/guest.yml`) runs these on x86_64 and aarch64, builds the package, and publishes the signed `[bxos-try]` pacman repository from `development` and `main` to `https://downloads.ortussolutions.com/ortussolutions/bxos/try/packages/$arch/`. The BxOS image factory adds that repository to Try images, so guests also update with `bxos update`. The version is `src/guest/VERSION`: bump it with every change to the package.
 
-## Develop the app (planned)
+## Develop the app
 
-You will need Node 22, Rust, the `matchbox` command line (the same build as the `matchbox_vm` in `src/desktop/app/Cargo.lock`) and, on Linux, the WebKitGTK packages.
+In `src/desktop`. You need Node 22, Rust, the `matchbox` command line (the same commit as the `matchbox_vm` in `src/desktop/app/Cargo.lock`; the snapshot at `https://downloads.ortussolutions.com/ortussolutions/matchbox/snapshot/` usually is) and, on Linux, the WebKitGTK packages (`libwebkit2gtk-4.1-dev`, see `.github/workflows/desktop.yml`).
 
 ```bash
+cd src/desktop
 npm install
-npm run bx:build      # compile the BoxLang core to bytecode
-npm run tauri dev
-npm test              # TestBox and bx-playwright specs
-npm run rust:test     # the Rust shell
+npm run bx:build      # compile the BoxLang core to bx/App.bxb, which the app embeds
+npm run tauri dev     # the app, with the interface reloading as you edit
+npm run rust:test     # the compiled core through the app's loader
+npx tauri build       # unsigned installers for this system, in app/target/release/bundle
 ```
+
+`npm run dev` alone serves the interface in a browser with a demo backend. CI (`.github/workflows/desktop.yml`) builds and tests Linux (x64, arm64), macOS (arm64) and Windows (x64) and keeps their unsigned installers as artifacts.
 
 ## Releases (planned)
 

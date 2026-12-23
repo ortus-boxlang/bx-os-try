@@ -1,0 +1,12 @@
+/**
+ * The app's version. It must be the version in app/tauri.conf.json, app/Cargo.toml and package.json (CI checks all four).
+ */
+class {
+
+	/**
+	 * The version.
+	 *
+	 * @return For example "0.1.0".
+	 */
+	static function current() { return "0.1.0"; }
+}

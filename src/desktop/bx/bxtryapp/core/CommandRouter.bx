@@ -1,0 +1,84 @@
+/**
+ * Finds the command for its words, runs it and builds the envelope, as bxos does for --json: every answer to the interface has the same
+ * shape. MatchBox has no createObject for classes, so make() names each command; a new command is a class under bxtryapp.commands and a
+ * line in make() and names().
+ */
+class {
+
+	/**
+	 * Creates the router.
+	 *
+	 * @param dir The app's data folder.
+	 *
+	 * @return The router.
+	 */
+	function init( dir = "" ) {
+		variables.dir = arguments.dir;
+		return this;
+	}
+
+	/**
+	 * The command words the core answers.
+	 *
+	 * @return An array of command words.
+	 */
+	function names() { return [ "version" ]; }
+
+	/**
+	 * Makes the command for its words.
+	 *
+	 * @param command The command words.
+	 *
+	 * @return The command, or "" when there is none.
+	 */
+	function make( command ) {
+		switch ( arguments.command ) {
+			case "version": return new bxtryapp.commands.Version( variables.dir );
+		}
+		return "";
+	}
+
+	/**
+	 * Runs a command and returns its envelope.
+	 *
+	 * @param command The command words.
+	 * @param json The input as a JSON object, or "".
+	 *
+	 * @return The envelope as JSON.
+	 */
+	function run( command, json = "" ) {
+		var words = trim( arguments.command );
+		var input = {};
+		if ( len( trim( arguments.json ) ) ) {
+			if ( !isJSON( arguments.json ) ) return envelope( words, bxtryapp.core.Outcome::fail( "usage", "The input is not JSON" ) );
+			input = jsonDeserialize( arguments.json );
+			if ( !isStruct( input ) ) return envelope( words, bxtryapp.core.Outcome::fail( "usage", "The input must be a JSON object" ) );
+		}
+		var cmd = make( words );
+		if ( isSimpleValue( cmd ) ) return envelope( words, bxtryapp.core.Outcome::fail( "usage", "Unknown command: " & words ) );
+		return envelope( words, cmd.execute( input ) );
+	}
+
+	/**
+	 * Builds the envelope of an Outcome.
+	 *
+	 * @param command The command words.
+	 * @param result An Outcome struct.
+	 *
+	 * @return The envelope as JSON: { schema, command, version, ok, exit, data, warnings }, with error: message on a failure.
+	 */
+	function envelope( command, result ) {
+		var exit = bxtryapp.core.Outcome::exitOf( arguments.result.code );
+		var out = {
+			"schema": 1,
+			"command": arguments.command,
+			"version": bxtryapp.util.Version::current(),
+			"ok": exit == 0,
+			"exit": exit,
+			"data": arguments.result.call == "say" ? arguments.result.data : {},
+			"warnings": arguments.result.call == "say" ? arguments.result.warnings : []
+		};
+		if ( arguments.result.call == "fail" ) out[ "error" ] = arguments.result.message;
+		return jsonSerialize( out );
+	}
+}

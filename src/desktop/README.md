@@ -1,6 +1,6 @@
 # Try BxOS app
 
-Status: **D1, the API for review.** No code yet. License: Apache-2.0, like the rest of the repository.
+Status: **D2, the scaffold.** The window, the core's `version` command end to end, CI on all three systems. License: Apache-2.0, like the rest of the repository.
 
 The app people download on Windows, macOS and Linux. It starts the BxOS virtual machine, talks to it, and shows its state. Built like BxLens Desktop: Tauri 2, a Lit interface, a BoxLang core compiled to bytecode and run by MatchBox, and Rust for what needs the operating system. Design: [host app](https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/host-app.md).
 
@@ -83,13 +83,18 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 
 | | Task |
 | --- | --- |
-| D1 | This API, reviewed |
-| D2 | Scaffold from BxLens Desktop: `ui/`, `bx/`, `app/`, CI builds on Linux, macOS and Windows |
+| D1 | This API, reviewed (done) |
+| D2 | Scaffold from BxLens Desktop: `ui/`, `bx/`, `app/`, CI builds on Linux, macOS and Windows (done) |
 | D3 | Core: the base classes, then `settings`, `launch plan`, `host line`, `status check`, with tests |
 | D4 | Shell: the QEMU supervisor and QMP, tested with a fake QEMU |
 | D5 | The `status` port: `hello` and the report, checked by the core |
 | D6 | Start screen: Start, Stop, the state, the versions |
 | D7 | CI end to end on Linux under KVM with a Try image; docs; the plan in bx-os |
+
+## Notes
+
+- The app reads `bx/App.bxb` with MatchBox's own `matchbox_vm::types::shared::decode`, not plain `postcard`: the bytecode keeps one copy of each class that several classes use, and only that decoder rebuilds them (`app/src/bx.rs`).
+- MatchBox has no `createObject` for classes, so `bxtryapp.core.CommandRouter.make()` names each command.
 
 ## Guest changes this needs
 

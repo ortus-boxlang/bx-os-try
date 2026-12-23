@@ -1,0 +1,58 @@
+/**
+ * The base of every command under bxtryapp.commands, as in bxos (bxos.core.BaseCommand). A command describes itself in describe() and
+ * handles its words in run( input ); it stays thin and hands the work to a model. execute() calls run() and turns a thrown error into an
+ * Outcome, so a command never has to catch.
+ *
+ *     class extends="bxtryapp.core.BaseCommand" {
+ *         function describe() { return { summary: "The core's version." }; }
+ *         function run( input ) { return bxtryapp.core.Outcome::say( { version: bxtryapp.util.Version::current() } ); }
+ *     }
+ */
+abstract class {
+
+	/**
+	 * Creates the command.
+	 *
+	 * @param dir The app's data folder.
+	 *
+	 * @return The command.
+	 */
+	function init( dir = "" ) {
+		variables.dir = arguments.dir;
+		return this;
+	}
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return A struct with at least summary.
+	 */
+	abstract function describe();
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct (the JSON the interface sent).
+	 *
+	 * @return An Outcome struct.
+	 */
+	abstract function run( input );
+
+	/**
+	 * Runs the command and turns errors into an Outcome: BxTryApp.Usage is usage, BxTryApp.Precondition is precondition, anything else
+	 * is failed. The router calls this, never run() directly.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function execute( input ) {
+		try {
+			return run( arguments.input );
+		} catch ( any e ) {
+			if ( e.type == "BxTryApp.Usage" ) return bxtryapp.core.Outcome::fail( "usage", e.message );
+			if ( e.type == "BxTryApp.Precondition" ) return bxtryapp.core.Outcome::fail( "precondition", e.message );
+			return bxtryapp.core.Outcome::fail( "failed", e.message );
+		}
+	}
+}

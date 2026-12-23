@@ -1,0 +1,15 @@
+// The Try BxOS app's BoxLang core: the one function the Rust side calls (app/src/bx.rs). Compiled to bytecode with
+// `npm run bx:build` (bx/App.bxb), which the app embeds.
+
+/**
+ * Runs one command of the core and returns its envelope.
+ *
+ * @param dir The app's data folder.
+ * @param command The command words, for example "version" or "settings get".
+ * @param json The command's input as a JSON object, or "" for none.
+ *
+ * @return The envelope as JSON: { schema, command, version, ok, exit, data, warnings }.
+ */
+function call( dir, command, json ) {
+	return new bxtryapp.core.CommandRouter( dir ).run( command, json );
+}
