@@ -1,0 +1,65 @@
+name: MatchBox
+description: >
+  Puts the MatchBox command line on PATH, the same commit as the matchbox_vm in src/desktop/app/Cargo.lock: the compiler that makes
+  src/desktop/bx/App.bxb and the runtime in the app must be one build. Uses the published snapshot when it is that commit, and builds
+  the commit otherwise (cached). Copied from BxLens Desktop.
+runs:
+  using: composite
+  steps:
+    - id: want
+      shell: bash
+      run: |
+        rev=$(awk '/name = "matchbox_vm"/{f=1} f && /^source/{print; exit}' src/desktop/app/Cargo.lock | sed -E 's/.*#([0-9a-f]{40}).*/\1/')
+        if [ -z "$rev" ] || [ "${#rev}" -ne 40 ]; then
+          echo "::error::src/desktop/app/Cargo.lock has no matchbox_vm commit"
+          exit 1
+        fi
+        echo "rev=$rev" >> "$GITHUB_OUTPUT"
+
+    - id: snapshot
+      shell: bash
+      env:
+        WANT: ${{ steps.want.outputs.rev }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) asset=matchbox-linux-x64 ;;
+          Linux-ARM64) asset=matchbox-linux-arm64 ;;
+          macOS-ARM64) asset=matchbox-macos-arm64 ;;
+          macOS-X64) asset=matchbox-macos-x64 ;;
+          Windows-X64) asset=matchbox-windows-x64.exe ;;
+          *) asset="" ;;
+        esac
+        exe=matchbox
+        if [ "$RUNNER_OS" = "Windows" ]; then exe=matchbox.exe; fi
+        mkdir -p "$GITHUB_WORKSPACE/.matchbox/bin"
+        if [ -n "$asset" ] && curl -fsSL --retry 3 -o "$GITHUB_WORKSPACE/.matchbox/bin/$exe" "https://downloads.ortussolutions.com/ortussolutions/matchbox/snapshot/$asset"; then
+          chmod +x "$GITHUB_WORKSPACE/.matchbox/bin/$exe"
+          got=$("$GITHUB_WORKSPACE/.matchbox/bin/$exe" --version | sed -n 's/^commit: *//p' | head -n 1)
+          if [ -n "$got" ] && [[ "$WANT" == "$got"* ]]; then
+            echo "The MatchBox snapshot is the commit Cargo.lock wants ($got)."
+            echo "use=snapshot" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "The MatchBox snapshot is at ${got:-an unknown commit}, Cargo.lock wants ${WANT:0:7}. Building that commit instead."
+          rm -f "$GITHUB_WORKSPACE/.matchbox/bin/$exe"
+        else
+          echo "The MatchBox snapshot could not be downloaded. Building the commit Cargo.lock wants."
+        fi
+        echo "use=build" >> "$GITHUB_OUTPUT"
+
+    - id: cache
+      if: steps.snapshot.outputs.use == 'build'
+      uses: actions/cache@v6
+      with:
+        path: .matchbox
+        key: matchbox-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.want.outputs.rev }}
+    - if: steps.snapshot.outputs.use == 'build' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install --git https://github.com/ortus-boxlang/matchbox --rev "${{ steps.want.outputs.rev }}" matchbox --locked --force --root "$GITHUB_WORKSPACE/.matchbox"
+
+    - shell: bash
+      run: |
+        bin="$GITHUB_WORKSPACE/.matchbox/bin"
+        # On Windows bash $HOME is a POSIX path that the runner cannot put on PATH; use the native form.
+        if command -v cygpath >/dev/null 2>&1; then bin="$(cygpath -w "$bin")"; fi
+        echo "$bin" >> "$GITHUB_PATH"

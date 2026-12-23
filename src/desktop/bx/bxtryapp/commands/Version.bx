@@ -1,0 +1,21 @@
+/**
+ * version: the core's version, which is the app's (app/tauri.conf.json; CI checks they match).
+ */
+class extends="bxtryapp.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The description.
+	 */
+	function describe() { return { summary: "The core's version." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input Not used.
+	 *
+	 * @return An Outcome with { version }.
+	 */
+	function run( input ) { return bxtryapp.core.Outcome::say( { "version": bxtryapp.util.Version::current() } ); }
+}
