@@ -106,4 +106,4 @@ Try BxOS follows [Try Omarchy](https://github.com/omacom/try-omarchy) and [Try O
 
 ## License
 
-To be set before the first release. Copyright Ortus Solutions.
+Apache License 2.0 (`LICENSE`), the app and the guest package alike. Copyright Ortus Solutions.

@@ -1,6 +1,6 @@
 # Try BxOS app
 
-Status: **D1, the API for review.** No code yet.
+Status: **D1, the API for review.** No code yet. License: Apache-2.0, like the rest of the repository.
 
 The app people download on Windows, macOS and Linux. It starts the BxOS virtual machine, talks to it, and shows its state. Built like BxLens Desktop: Tauri 2, a Lit interface, a BoxLang core compiled to bytecode and run by MatchBox, and Rust for what needs the operating system. Design: [host app](https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/host-app.md).
 
@@ -22,29 +22,39 @@ src/desktop/
 | --- | --- | --- | --- |
 | Hypervisor | Windows Hypervisor Platform | Hypervisor framework | KVM |
 | Guest | x86_64 | aarch64 | the host's CPU (x86_64 or aarch64) |
-| QEMU | the `bx-os-try-windows` runtime | the `bx-os-try-mac` runtime | open point 1 |
+| QEMU | the `bx-os-try-windows` runtime | the `bx-os-try-mac` runtime | the system's QEMU (`qemu-system-*`): a dependency of the `.deb` and `.rpm`, checked on start by the AppImage |
 | Bridge sockets | named pipes | Unix sockets | Unix sockets |
 | Installer | `.msi`, `-setup.exe` | `.dmg` | `.deb`, `.rpm`, `.AppImage` |
 
 ## Version 1 (this spike)
 
-**Start BxOS** starts QEMU with a disk image. The app connects to QMP, receives the guest's `hello` and status report on the `status` port, and shows them. **Stop** shuts the machine down cleanly. Clipboard, time zone, keyboard and the other bridges come after.
+**Start BxOS** starts QEMU with the disk image set in settings (a path; the download and its checks come with the first run screen). The app connects to QMP, receives the guest's `hello` and status report on the `status` port, and shows them. **Stop** shuts the machine down cleanly. Clipboard, time zone, keyboard and the other bridges come after.
 
 ## API
 
 ### Core (BoxLang, `bx/`)
 
-As in BxLens Desktop, the interface calls one `bx` command with a function name. Every function takes the data folder first, returns a JSON string, and throws on bad input.
+Classes, as in `bxos` and the guest: base classes, models, DocBox on every method. The Rust side calls one function, `call( dir, command, json )`, in the entry script `bx/App.bxs`. It routes to a command class and always returns the `bxos` envelope (`{ schema, command, version, ok, exit, data, warnings }`), so the interface handles every answer the same way.
 
-| Function | Returns |
+```text
+bx/
+├── App.bxs                  call( dir, command, json ): the one function Rust calls
+└── bxtryapp/
+    ├── core/                BaseCommand, BaseModel, CommandRouter, Outcome (the bxos contracts)
+    ├── commands/            one class per command below
+    ├── models/              Settings, LaunchPlan, HostLine, StatusReport
+    └── util/                Wire (JSON checks), Qemu (arguments per host)
+```
+
+| Command | `data` |
 | --- | --- |
-| `settingsGet( dir )` | `Settings` (below), with defaults for what is not set |
-| `settingsSave( dir, settingsJson )` | The checked `Settings`, written to `machine.json` |
-| `launchPlan( dir, hostJson )` | `LaunchPlan`: everything needed to start QEMU. No side effects |
-| `hostLine( dir, hostJson )` | The `bxostry.host` credential line |
-| `statusCheck( reportJson )` | The guest's status report after checks (the guest is untrusted), or an error |
+| `settings get` | `Settings` (below), with defaults for what is not set |
+| `settings save` | The checked `Settings`, written to `machine.json` |
+| `launch plan` | `LaunchPlan`: everything needed to start QEMU. No side effects |
+| `host line` | The `bxostry.host` credential line |
+| `status check` | The guest's status report after checks (the guest is untrusted), or `ok: false` |
 
-`hostJson` is what the app knows about the host: `{ system, version, cpu, keyboard, keyboardVariant, locale, timezone, appVersion }`.
+The `json` argument of `launch plan` and `host line` is what the app knows about the host: `{ system, version, cpu, keyboard, keyboardVariant, locale, timezone, appVersion }`.
 
 ```text
 Settings   { schema: 1, image, cpus, memoryMb, gpu: "virgl"|"venus"|"cpu", ssh: bool, sharedFolder }
@@ -55,7 +65,7 @@ LaunchPlan { program, args[], sockets: { qmp, status }, credential, workDir }
 
 | Tauri command | Does |
 | --- | --- |
-| `bx( func, args )` | Runs a core function |
+| `bx( command, json )` | Runs a core command, returns its envelope |
 | `machine_start()` | Asks the core for the `LaunchPlan`, starts QEMU, waits for QMP, opens the `status` port |
 | `machine_stop( force )` | QMP `system_powerdown`; `quit` after 30 seconds, or at once with `force` |
 | `machine_state()` | `MachineState` |
@@ -75,7 +85,7 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 | --- | --- |
 | D1 | This API, reviewed |
 | D2 | Scaffold from BxLens Desktop: `ui/`, `bx/`, `app/`, CI builds on Linux, macOS and Windows |
-| D3 | Core: settings, `launchPlan`, `hostLine`, `statusCheck`, with TestBox specs |
+| D3 | Core: the base classes, then `settings`, `launch plan`, `host line`, `status check`, with tests |
 | D4 | Shell: the QEMU supervisor and QMP, tested with a fake QEMU |
 | D5 | The `status` port: `hello` and the report, checked by the core |
 | D6 | Start screen: Start, Stop, the state, the versions |
@@ -85,9 +95,11 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 
 - `bxostry.host` accepts `linux` too (today `windows` or `macos`).
 
-## Open points
+## Decided
 
-1. QEMU on Linux: the system's QEMU (proposed for version 1), or a runtime we build like the other two.
-2. The core's shape: flat `.bxs` files as in BxLens Desktop (proposed), or classes as in `bxos` and the guest.
-3. Which image Start boots: a path in settings (proposed for version 1), or the download from `try/images/latest.json`.
-4. The license: the guest package says Apache-2.0; BxLens Desktop is BoxLang+ proprietary.
+| | |
+| --- | --- |
+| QEMU on Linux | The system's QEMU |
+| The core | Classes, as in `bxos` and the guest |
+| The image for version 1 | A path in settings |
+| License | Apache-2.0 |

@@ -15,5 +15,11 @@
 		"rust": {
 			"channel": "stable"
 		}
-	}
+	},
+	"license": [
+		{
+			"type": "Apache-2.0",
+			"URL": "https://www.apache.org/licenses/LICENSE-2.0"
+		}
+	]
 }
