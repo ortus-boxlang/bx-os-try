@@ -1,0 +1,40 @@
+/**
+ * The bxostry.host credential: KEY=VALUE words the guest reads at boot (SMBIOS type 11). Only values that pass the guest's own rules are
+ * sent; see src/guest/bxtry/models/host/HostSettings.bx.
+ */
+class extends="bxtryapp.core.BaseModel" {
+	/**
+	 * Builds the line.
+	 *
+	 * @param host The checked host (bxtryapp.models.HostInfo).
+	 * @param settings The Settings.
+	 * @param share Whether the shared folder is attached (LaunchPlan decides).
+	 *
+	 * @return The line, for example "host=linux keyboard=us gpu=virgl ssh=0".
+	 */
+	function line( host, settings, share = false ) {
+		var host = arguments.host;
+		var words = [ "host=" & arguments.host.system ];
+		var keys = [ [ "host_version", "version" ], [ "app_version", "appVersion" ], [ "keyboard", "keyboard" ], [ "keyboard_variant", "keyboardVariant" ], [ "locale", "locale" ], [ "timezone", "timezone" ] ];
+		for ( var pair in keys ) if ( len( arguments.host[ pair[ 2 ] ] ) ) words.append( pair[ 1 ] & "=" & arguments.host[ pair[ 2 ] ] );
+		words.append( "gpu=" & new bxtryapp.util.Qemu().gpu( arguments.host.system, arguments.settings.gpu ) );
+		words.append( "ssh=" & ( arguments.settings.ssh ? "1" : "0" ) );
+		if ( arguments.share ) words.append( "shared_folder=" & folderLabel( arguments.settings.sharedFolder ) );
+		return arrayToList( words, " " );
+	}
+
+	/**
+	 * The shared folder's name as the guest wants it: base64url without padding, at most 120 characters.
+	 *
+	 * @param path The folder.
+	 *
+	 * @return For example V29yaw for a folder named Work.
+	 */
+	function folderLabel( path ) {
+		var name = reReplace( arguments.path, "[\\/]+$", "" );
+		name = listLast( name, "/\" );
+		if ( !len( name ) ) name = "Shared";
+		var encoded = replace( replace( replace( toBase64( name ), "+", "-", "all" ), "/", "_", "all" ), "=", "", "all" );
+		return left( encoded, 120 );
+	}
+}

@@ -1,0 +1,90 @@
+/**
+ * The machine's settings, kept as machine.json in the app's data folder. get() fills in defaults; save() checks every value first and
+ * writes nothing when one is wrong.
+ *
+ *     Settings { schema: 1, image, cpus, memoryMb, gpu: "virgl"|"cpu", ssh, sshPort, sharedFolder }
+ */
+class extends="bxtryapp.core.BaseModel" {
+	/**
+	 * The settings file.
+	 *
+	 * @return directory/machine.json.
+	 */
+	function file() { return variables.directory & "/machine.json"; }
+
+	/**
+	 * The settings before anything is saved.
+	 *
+	 * @return A Settings struct.
+	 */
+	function defaults() {
+		return { "schema": 1, "image": "", "cpus": 4, "memoryMb": 4096, "gpu": "virgl", "ssh": false, "sshPort": 2222, "sharedFolder": "" };
+	}
+
+	/**
+	 * The saved settings over the defaults. A file that is not JSON, or a value that breaks its rule, falls back to the default with a warning.
+	 *
+	 * @return { settings, warnings }.
+	 */
+	function get() {
+		var out = defaults();
+		var warnings = [];
+		if ( !variables.fileSystem.exists( file() ) ) return { settings: out, warnings: warnings };
+		var text = variables.fileSystem.read( file() );
+		if ( !isJSON( text ) || !isStruct( jsonDeserialize( text ) ) ) {
+			warnings.append( "machine.json is not a JSON object; using the defaults" );
+			return { settings: out, warnings: warnings };
+		}
+		var saved = jsonDeserialize( text );
+		for ( var key in saved ) {
+			if ( !out.keyExists( key ) || key == "schema" ) continue;
+			var problem = problemOf( key, saved[ key ] );
+			if ( len( problem ) ) warnings.append( problem & "; using the default" );
+			else out[ key ] = saved[ key ];
+		}
+		return { settings: out, warnings: warnings };
+	}
+
+	/**
+	 * Checks the values given, merges them over the saved settings and writes machine.json.
+	 *
+	 * @param input Some or all Settings keys.
+	 *
+	 * @return The saved Settings.
+	 */
+	function save( input ) {
+		var out = get().settings;
+		var problems = [];
+		for ( var key in arguments.input ) {
+			if ( key == "schema" ) continue;
+			if ( !out.keyExists( key ) ) { problems.append( "Unknown setting: " & key ); continue; }
+			var problem = problemOf( key, arguments.input[ key ] );
+			if ( len( problem ) ) problems.append( problem );
+			else out[ key ] = arguments.input[ key ];
+		}
+		if ( problems.len() ) usage( arrayToList( problems, "; " ) );
+		variables.fileSystem.write( file(), jsonSerialize( out ) );
+		return out;
+	}
+
+	/**
+	 * What is wrong with one value.
+	 *
+	 * @param key A Settings key.
+	 * @param value Its value.
+	 *
+	 * @return The problem, or "" when the value is good.
+	 */
+	function problemOf( key, value ) {
+		switch ( arguments.key ) {
+			case "image": return isSimpleValue( arguments.value ) && !isBoolean( arguments.value ) && len( arguments.value ) <= 4096 ? "" : "image must be a file path";
+			case "sharedFolder": return isSimpleValue( arguments.value ) && !isBoolean( arguments.value ) && len( arguments.value ) <= 4096 ? "" : "sharedFolder must be a folder path";
+			case "cpus": return variables.checks.whole( arguments.value, 1, 64 ) ? "" : "cpus must be a whole number from 1 to 64";
+			case "memoryMb": return variables.checks.whole( arguments.value, 2048, 262144 ) ? "" : "memoryMb must be a whole number from 2048 to 262144";
+			case "sshPort": return variables.checks.whole( arguments.value, 1024, 65535 ) ? "" : "sshPort must be a whole number from 1024 to 65535";
+			case "gpu": return variables.checks.matches( "gpu", arguments.value ) ? "" : "gpu must be virgl or cpu";
+			case "ssh": return isBoolean( arguments.value ) && !isNumeric( arguments.value ) && ( arguments.value == true || arguments.value == false ) ? "" : "ssh must be true or false";
+		}
+		return "Unknown setting: " & arguments.key;
+	}
+}

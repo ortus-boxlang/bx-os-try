@@ -89,9 +89,11 @@ cd src/desktop
 npm install
 npm run bx:build      # compile the BoxLang core to bx/App.bxb, which the app embeds
 npm run tauri dev     # the app, with the interface reloading as you edit
-npm run rust:test     # the compiled core through the app's loader
+npm run rust:test     # the compiled core through the app's loader, and the QEMU supervisor against a fake QEMU
 npx tauri build       # unsigned installers for this system, in app/target/release/bundle
 ```
+
+The core's own tests run from `src/desktop/bx` with `matchbox ../../../tests/desktop/core_test.bxs`. On Linux with QEMU and OVMF installed, `cd app && xvfb-run -a cargo test -- --ignored real_qemu` starts real QEMU from the core's launch plan. To try the app, choose a Try BxOS disk image in Settings and press Start BxOS.
 
 `npm run dev` alone serves the interface in a browser with a demo backend. CI (`.github/workflows/desktop.yml`) builds and tests Linux (x64, arm64), macOS (arm64) and Windows (x64) and keeps their unsigned installers as artifacts.
 

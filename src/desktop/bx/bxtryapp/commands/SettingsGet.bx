@@ -1,0 +1,23 @@
+/**
+ * The machine's settings, with defaults for what is not set.
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "The machine's settings, with defaults for what is not set." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function run( input ) {
+		var loaded = new bxtryapp.models.Settings( variables.fileSystem, variables.directory ).get();
+		return bxtryapp.core.Outcome::say( loaded.settings, "ok", loaded.warnings );
+	}
+}

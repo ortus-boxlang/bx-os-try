@@ -1,11 +1,12 @@
 {
 	"$schema": "../gen/schemas/desktop-schema.json",
 	"identifier": "default",
-	"description": "The main window may call the bx command and nothing else beyond the core defaults.",
+	"description": "The main window: the core defaults (app commands and events) and the open dialog for choosing the image and the shared folder.",
 	"windows": [
 		"main"
 	],
 	"permissions": [
-		"core:default"
+		"core:default",
+		"dialog:allow-open"
 	]
 }

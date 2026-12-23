@@ -1,0 +1,28 @@
+/**
+ * Everything needed to start QEMU, from the host input and the saved settings. No side effects.
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "Everything needed to start QEMU, from the host input and the saved settings. No side effects." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function run( input ) {
+		var checked = new bxtryapp.models.HostInfo( variables.fileSystem, variables.directory ).check( arguments.input );
+		var saved = new bxtryapp.models.Settings( variables.fileSystem, variables.directory ).get();
+		var planned = new bxtryapp.models.LaunchPlan( variables.fileSystem, variables.directory ).plan( checked.host, saved.settings );
+		var warnings = checked.warnings;
+		warnings.append( saved.warnings, true );
+		warnings.append( planned.warnings, true );
+		return bxtryapp.core.Outcome::say( planned.plan, "ok", warnings );
+	}
+}

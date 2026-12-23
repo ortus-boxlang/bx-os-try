@@ -15,7 +15,9 @@ testkit.check( "host: the package name is kept", s.package == "bxos-try-1.2.0-1-
 testkit.check( "host: nothing rejected", s.rejected.len() == 0 );
 s = host.parse( "host=macos keyboard=us" );
 testkit.check( "host: tokens without the prefix work too", s.host == "macos" && s.keyboard == "us" );
-s = host.parse( "host=linux timezone=../../etc/passwd gpu=metal ssh=yes locale=$(reboot) package=evil.pkg.tar.zst" );
+s = host.parse( "host=linux keyboard=de" );
+testkit.check( "host: a Linux host is accepted", s.host == "linux" && s.rejected.len() == 0 );
+s = host.parse( "host=beos timezone=../../etc/passwd gpu=metal ssh=yes locale=$(reboot) package=evil.pkg.tar.zst" );
 testkit.check( "host: bad values are left out", !s.keyExists( "host" ) && !s.keyExists( "timezone" ) && !s.keyExists( "gpu" ) && !s.keyExists( "ssh" ) && !s.keyExists( "locale" ) && !s.keyExists( "package" ) );
 testkit.check( "host: and listed as rejected", s.rejected.len() == 6 );
 s = host.parse( "future_key=abc weird=a;b rejected=x" );

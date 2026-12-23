@@ -1,0 +1,22 @@
+/**
+ * Checks and saves some or all settings.
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "Checks and saves some or all settings." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function run( input ) {
+		return bxtryapp.core.Outcome::say( new bxtryapp.models.Settings( variables.fileSystem, variables.directory ).save( arguments.input ) );
+	}
+}

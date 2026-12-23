@@ -144,7 +144,14 @@ class {
 	function pump( handler = "" ) {
 		var out = [];
 		if ( variables.fd < 0 ) return { closed: true, messages: out };
-		var n = variables.io.fill( variables.fd );
+		var n = 0;
+		try {
+			n = variables.io.fill( variables.fd );
+		} catch ( any e ) {
+			// a read error (the host reset the connection) ends the port like a hang up; the loop connects again
+			drop();
+			return { closed: true, messages: out };
+		}
 		var ended = n == 0;
 		while ( variables.fd >= 0 ) {
 			if ( !variables.pending.isEmpty() ) {

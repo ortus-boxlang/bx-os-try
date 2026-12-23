@@ -13,12 +13,14 @@ abstract class {
 	/**
 	 * Creates the command.
 	 *
-	 * @param dir The app's data folder.
+	 * @param directory The app's data folder.
+	 * @param fileSystem The file system the models use; "" for bxtryapp.util.FileSystem (tests hand in a fake).
 	 *
 	 * @return The command.
 	 */
-	function init( dir = "" ) {
-		variables.dir = arguments.dir;
+	function init( directory = "", fileSystem = "" ) {
+		variables.directory = arguments.directory;
+		variables.fileSystem = isSimpleValue( arguments.fileSystem ) ? new bxtryapp.util.FileSystem() : arguments.fileSystem;
 		return this;
 	}
 

@@ -49,6 +49,28 @@ mod tests {
     }
 
     #[test]
+    fn settings_are_saved_and_read_back_in_the_data_folder() {
+        let dir = std::env::temp_dir().join(format!("try-bxos-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let d = dir.to_str().unwrap();
+        let e: serde_json::Value =
+            serde_json::from_str(&call(d, "settings save", r#"{"cpus":2,"image":"/x.img"}"#).unwrap()).unwrap();
+        assert_eq!(e["ok"], true, "{e}");
+        assert!(dir.join("machine.json").exists());
+        let e: serde_json::Value = serde_json::from_str(&call(d, "settings get", "").unwrap()).unwrap();
+        assert_eq!(e["data"]["cpus"], 2);
+        assert_eq!(e["data"]["image"], "/x.img");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_guest_hello_is_checked() {
+        let e = envelope("status check", r#"{"v":1,"type":"hello","package":"1.0.1-1","protocols":{"status":[1]}}"#);
+        assert_eq!(e["data"]["kind"], "hello");
+        assert_eq!(e["data"]["status"], 1);
+    }
+
+    #[test]
     fn input_must_be_a_json_object() {
         assert_eq!(envelope("version", "{bad")["exit"], 2);
         assert_eq!(envelope("version", "[1]")["exit"], 2);
