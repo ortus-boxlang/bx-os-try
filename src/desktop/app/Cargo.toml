@@ -1,0 +1,20 @@
+[package]
+name = "try-bxos"
+version = "0.1.0"
+edition = "2024"
+description = "Try BxOS: BxOS in a virtual machine on Windows, macOS and Linux."
+authors = ["Ortus Solutions, Corp <info@ortussolutions.com>"]
+homepage = "https://github.com/ortus-boxlang/bx-os-try"
+license = "Apache-2.0"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
+anyhow = "1"
+# The BoxLang runtime. The compiler that makes bx/App.bxb must be the same commit: CI reads it from Cargo.lock
+# (.github/actions/matchbox), so change both together.
+matchbox_vm = { git = "https://github.com/ortus-boxlang/matchbox", rev = "1efcda3974e3a53b8f23d19bd3de67584d8672e9", features = ["bif-io"] }

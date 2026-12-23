@@ -1,0 +1,86 @@
+name: Desktop app (Try BxOS)
+
+# The app in src/desktop: the BoxLang core compiled to bytecode, the Lit interface, the Rust program (Tauri 2). Each system builds its
+# unsigned installers on its own. Signing, publishing and updates come later (src/desktop/README.md).
+on:
+  push:
+    branches: [development, main]
+    paths: ['src/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+  pull_request:
+    branches: [development]
+    paths: ['src/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+  workflow_dispatch:
+
+concurrency:
+  group: bxos-try-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App (${{ matrix.name }} ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, arch: x64, os: ubuntu-22.04 }
+          - { name: linux, arch: arm64, os: ubuntu-24.04-arm }
+          - { name: macos, arch: arm64, os: macos-latest }
+          - { name: windows, arch: x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: src/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/desktop/package-lock.json
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Linux packages
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/desktop/app/target
+          key: desktop-cargo-${{ matrix.name }}-${{ matrix.arch }}-${{ hashFiles('src/desktop/app/Cargo.lock') }}
+          restore-keys: desktop-cargo-${{ matrix.name }}-${{ matrix.arch }}-
+      - uses: ./.github/actions/matchbox
+      - name: One version everywhere
+        run: |
+          v=$(node -p 'require("./app/tauri.conf.json").version')
+          [ "$(node -p 'require("./package.json").version')" = "$v" ] || { echo "package.json is not $v"; exit 1; }
+          grep -qx "version = \"$v\"" app/Cargo.toml || { echo "app/Cargo.toml is not $v"; exit 1; }
+          grep -q "return \"$v\";" bx/bxtryapp/util/Version.bx || { echo "bx/bxtryapp/util/Version.bx is not $v"; exit 1; }
+          echo "version $v"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run bx:build
+      - name: Rust tests (the compiled core through the app's loader)
+        working-directory: src/desktop/app
+        run: cargo test
+      - name: Installers (unsigned)
+        run: npx tauri build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: try-bxos-${{ matrix.name }}-${{ matrix.arch }}
+          path: |
+            src/desktop/app/target/release/bundle/**/*.deb
+            src/desktop/app/target/release/bundle/**/*.rpm
+            src/desktop/app/target/release/bundle/**/*.AppImage
+            src/desktop/app/target/release/bundle/**/*.dmg
+            src/desktop/app/target/release/bundle/**/*.msi
+            src/desktop/app/target/release/bundle/**/*-setup.exe
+          if-no-files-found: error

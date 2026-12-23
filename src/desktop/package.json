@@ -1,0 +1,25 @@
+{
+	"name": "try-bxos",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Try BxOS: BxOS in a virtual machine on Windows, macOS and Linux.",
+	"license": "Apache-2.0",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"typecheck": "tsc --noEmit",
+		"bx:build": "cd bx && matchbox --build --strip-source App.bxs",
+		"rust:test": "cd app && cargo test",
+		"tauri": "tauri"
+	},
+	"dependencies": {
+		"@tauri-apps/api": "^2",
+		"lit": "^3"
+	},
+	"devDependencies": {
+		"@tauri-apps/cli": "^2",
+		"typescript": "^5",
+		"vite": "^7"
+	}
+}
