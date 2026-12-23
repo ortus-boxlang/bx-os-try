@@ -399,7 +399,8 @@ mod tests {
         let (qmp, status) = if cfg!(unix) {
             (json!({ "kind": "unix", "path": work.join("qmp.sock") }), json!({ "kind": "unix", "path": work.join("status.sock") }))
         } else {
-            (json!({ "kind": "tcp", "host": "127.0.0.1", "port": free_port() }), json!({ "kind": "tcp", "host": "127.0.0.1", "port": free_port() }))
+            let [qmp, status] = [unique_port(), unique_port()];
+            (json!({ "kind": "tcp", "host": "127.0.0.1", "port": qmp }), json!({ "kind": "tcp", "host": "127.0.0.1", "port": status }))
         };
         fs::write(work.join("fake-qemu.json"), json!({ "qmp": qmp, "status": status, "mode": mode }).to_string()).unwrap();
         json!({
@@ -409,8 +410,20 @@ mod tests {
         })
     }
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    /// A free port no other test in this process has been given: tests run in parallel, and a port released by one can be handed
+    /// to another, which then talks to the wrong fake QEMU.
+    fn unique_port() -> u16 {
+        static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+        let mut given = GIVEN.lock().unwrap();
+        loop {
+            let [a, b] = crate::host::free_ports();
+            for port in [a, b] {
+                if port != 0 && !given.contains(&port) {
+                    given.push(port);
+                    return port;
+                }
+            }
+        }
     }
 
     fn machine(work: &Path, wait: Duration) -> (Machine, Arc<Recorder>) {
@@ -513,7 +526,7 @@ mod tests {
         let d = data.to_string_lossy().to_string();
         let image = work.join("blank.img");
         File::create(&image).unwrap().set_len(64 << 20).unwrap();
-        let save = json!({ "image": image, "memoryMb": 2048, "cpus": 2, "gpu": "cpu", "ssh": true, "sshPort": free_port() });
+        let save = json!({ "image": image, "memoryMb": 2048, "cpus": 2, "gpu": "cpu", "ssh": true, "sshPort": unique_port() });
         let e: Value = serde_json::from_str(&crate::bx::call(&d, "settings save", &save.to_string()).unwrap()).unwrap();
         assert_eq!(e["ok"], true, "{e}");
         let host = crate::host::info(Path::new("/nonexistent"));

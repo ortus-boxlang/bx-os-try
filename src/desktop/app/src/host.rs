@@ -32,7 +32,8 @@ pub fn info(resources: &Path) -> Value {
         "qemuDir": resources.join("qemu").to_string_lossy(),
     });
     if system == "windows" {
-        out["ports"] = json!({ "qmp": free_port(), "status": free_port() });
+        let [qmp, status] = free_ports();
+        out["ports"] = json!({ "qmp": qmp, "status": status });
     }
     out
 }
@@ -82,9 +83,13 @@ fn timezone() -> String {
         .unwrap_or_default()
 }
 
-/// A loopback TCP port nobody is using now (Windows talks to QEMU over loopback TCP).
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(0)
+/// Two different loopback TCP ports nobody is using now (Windows talks to QEMU over loopback TCP). Both listeners are held until
+/// both ports are known, so the system cannot hand out the same port twice.
+pub(crate) fn free_ports() -> [u16; 2] {
+    let bind = || std::net::TcpListener::bind("127.0.0.1:0").ok();
+    let (first, second) = (bind(), bind());
+    let port = |l: &Option<std::net::TcpListener>| l.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(0);
+    [port(&first), port(&second)]
 }
 
 /// The trimmed output of a command, or "" when it fails.
