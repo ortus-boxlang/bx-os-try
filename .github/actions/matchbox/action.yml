@@ -34,7 +34,8 @@ runs:
         mkdir -p "$GITHUB_WORKSPACE/.matchbox/bin"
         if [ -n "$asset" ] && curl -fsSL --retry 3 -o "$GITHUB_WORKSPACE/.matchbox/bin/$exe" "https://downloads.ortussolutions.com/ortussolutions/matchbox/snapshot/$asset"; then
           chmod +x "$GITHUB_WORKSPACE/.matchbox/bin/$exe"
-          got=$("$GITHUB_WORKSPACE/.matchbox/bin/$exe" --version | sed -n 's/^commit: *//p' | head -n 1)
+          # A snapshot that does not run here (built against a newer glibc than ubuntu-22.04 has) is the same as a wrong commit
+          got=$("$GITHUB_WORKSPACE/.matchbox/bin/$exe" --version 2>/dev/null | sed -n 's/^commit: *//p' | head -n 1) || got=""
           if [ -n "$got" ] && [[ "$WANT" == "$got"* ]]; then
             echo "The MatchBox snapshot is the commit Cargo.lock wants ($got)."
             echo "use=snapshot" >> "$GITHUB_OUTPUT"
