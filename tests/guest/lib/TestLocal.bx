@@ -1,0 +1,37 @@
+/**
+ * A LocalBridge for the base tests: request echo answers with its text, request tell sends { "type": "told" } to the host.
+ */
+class extends="bxtry.core.LocalBridge" {
+
+	/**
+	 * The port name.
+	 *
+	 * @return open.
+	 */
+	function name() { return "open"; }
+
+	/**
+	 * The local requests.
+	 *
+	 * @return echo and tell.
+	 */
+	function operations() { return { "echo": "echo", "tell": "tell" }; }
+
+	/**
+	 * Request echo.
+	 *
+	 * @param req { op: "echo", text }.
+	 *
+	 * @return { ok, text }.
+	 */
+	function echo( req ) { return reply( { "text": arguments.req.text ?: "" } ); }
+
+	/**
+	 * Request tell.
+	 *
+	 * @param req { op: "tell" }.
+	 *
+	 * @return The reply.
+	 */
+	function tell( req ) { return deliver( "told", {} ); }
+}

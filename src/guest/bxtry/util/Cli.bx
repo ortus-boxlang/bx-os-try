@@ -1,0 +1,92 @@
+/**
+ * The output of one bxos-try run, as in bxos (bxos.util.Cli): lines for people, or with --json one envelope
+ * { schema, command, version, ok, exit, dry_run, data, warnings }. Every line goes through emit(), so a test swaps in
+ * bxtry.core.RecordingCli and reads what would have been printed.
+ */
+class {
+
+	/**
+	 * Creates the output.
+	 *
+	 * @param version This program's version, for the envelope.
+	 *
+	 * @return The Cli.
+	 */
+	function init( version = "" ) {
+		variables.version = arguments.version;
+		variables.exit = new bxtry.util.Exit();
+		return this;
+	}
+
+	/**
+	 * This program's version.
+	 *
+	 * @return For example 1.0.0-1.
+	 */
+	function version() { return variables.version; }
+
+	/**
+	 * The JSON envelope of a result.
+	 *
+	 * @param command The command words.
+	 * @param exitCode The exit code.
+	 * @param data The result data.
+	 * @param dryRun True for a dry run.
+	 *
+	 * @return The envelope as one line of JSON.
+	 */
+	function envelope( command, exitCode, data, dryRun = false ) {
+		return jsonSerialize( { schema: 1, command: arguments.command, version: variables.version, ok: arguments.exitCode == 0, exit: arguments.exitCode, dry_run: arguments.dryRun, data: arguments.data, warnings: [] } );
+	}
+
+	/**
+	 * Prints a result: the envelope with --json, else the lines.
+	 *
+	 * @param command The command words.
+	 * @param code The exit code, or its name (bxtry.util.Exit).
+	 * @param data The result data, for --json.
+	 * @param asJson True to print the envelope.
+	 * @param lines The lines for people.
+	 * @param dry True for a dry run.
+	 *
+	 * @return The exit code as a number.
+	 */
+	function say( command, code, data, asJson, lines = [], dry = false ) {
+		var n = variables.exit.code( arguments.code );
+		if ( arguments.asJson ) emit( envelope( arguments.command, n, arguments.data, arguments.dry ) );
+		else for ( var l in arguments.lines ) emit( l );
+		return n;
+	}
+
+	/**
+	 * Prints an error: { error } for --json, "error: MESSAGE" for people.
+	 *
+	 * @param command The command words.
+	 * @param code The exit code, or its name.
+	 * @param msg The message.
+	 * @param asJson True to print the envelope.
+	 *
+	 * @return The exit code as a number.
+	 */
+	function fail( command, code, msg, asJson ) {
+		return say( arguments.command, arguments.code, { error: arguments.msg }, arguments.asJson, [ "error: " & arguments.msg ] );
+	}
+
+	/**
+	 * An Out bound to one command, the way commands print.
+	 *
+	 * @param command The command words.
+	 *
+	 * @return A bxtry.util.Out.
+	 */
+	function scoped( command ) { return new bxtry.util.Out( this, arguments.command ); }
+
+	/**
+	 * Writes one line. The one place that prints.
+	 *
+	 * @param line The line.
+	 *
+	 * @return Nothing.
+	 */
+	function emit( line ) { println( arguments.line ); }
+}

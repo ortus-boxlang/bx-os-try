@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: grow the root filesystem to the disk
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionVirtualization=vm
+After=bxos-try-host.service local-fs.target
+Requires=bxos-try-host.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/bxos-try/grow-root
+
+[Install]
+WantedBy=multi-user.target

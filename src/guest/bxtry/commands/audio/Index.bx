@@ -1,0 +1,44 @@
+/**
+ * `bxos-try audio`: Lists the host's sound devices (the default marked *), from the audio-devices bridge.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Lists the host's sound devices.", mutates: false, examples: [ "bxos-try audio", "bxos-try audio --json" ] };
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var devices = new bxtry.models.bridges.BridgeClient( variables.io ).ask( "audio-devices", { op: "list" } ).devices ?: { "outputs": [], "inputs": [] };
+		return variables.out.say( "ok", devices, input.isJson(), lines( devices ) );
+	}
+
+	/**
+	 * The devices for people.
+	 *
+	 * @param devices { outputs, inputs }.
+	 *
+	 * @return Lines.
+	 */
+	function lines( devices ) {
+		var out = [];
+		for ( var kind in [ "outputs", "inputs" ] ) {
+			out.append( kind & ":" );
+			var list = arguments.devices[ kind ] ?: [];
+			for ( var d in list ) out.append( "  " & ( ( d.default ?: false ) ? "* " : "  " ) & d.name & "  (" & d.id & ")" );
+			if ( !list.len() ) out.append( "  none" );
+		}
+		return out;
+	}
+}

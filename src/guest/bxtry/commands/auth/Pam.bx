@@ -1,0 +1,32 @@
+/**
+ * `bxos-try auth pam`: Run by PAM (pam_exec), not by people: asks the host to approve this sudo. Exit 0 approves, 1 falls back to the
+ * password. Prints nothing (pam_exec stdout would reach the terminal).
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Asks the host to approve sudo (run by PAM).",
+			mutates: false,
+			hidden: true,
+			flags: [ { name: "port", type: "value", desc: "The auth port instead of /dev/virtio-ports/io.bxos.try.auth" } ],
+			examples: [ "bxos-try auth pam" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return 0 when the host approved, 1 otherwise.
+	 */
+	function run( input ) {
+		return new bxtry.models.auth.SudoApproval( variables.io, variables.cli.version() ).approve( input.option( "port" ) ) ? 0 : 1;
+	}
+}

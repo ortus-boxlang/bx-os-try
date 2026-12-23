@@ -1,0 +1,14 @@
+[Unit]
+Description=Try BxOS: show the host's battery
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.battery
+After=bxos-try-host.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge battery
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

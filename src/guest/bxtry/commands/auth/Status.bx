@@ -1,0 +1,26 @@
+/**
+ * `bxos-try auth status`: Tells whether sudo is approved on the host (Touch ID, Windows Hello).
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Tells whether sudo is approved on the host.", mutates: false, examples: [ "bxos-try auth status" ] };
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var on = new bxtry.models.auth.SudoApproval( variables.io ).isOn();
+		return variables.out.say( "ok", { on: on }, input.isJson(), [ "sudo approval on the host: " & ( on ? "on" : "off" ) ] );
+	}
+}

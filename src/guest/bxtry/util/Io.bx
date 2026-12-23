@@ -1,0 +1,411 @@
+/**
+ * Everything bxos-try does to the system goes through here: ports, sockets, child processes, commands and files. The descriptor calls
+ * are the native module (src/native/io.rs, in the compiled binary only); tests hand the classes a fake with the same methods
+ * (tests/lib/FakeIo.bx).
+ */
+class {
+
+	/**
+	 * Opens a port read and write. "unix:PATH" connects to a unix socket instead (the fake host in tests, `--port`).
+	 *
+	 * @param path The device, or unix:PATH.
+	 *
+	 * @return The descriptor.
+	 */
+	function open( path ) {
+		if ( left( arguments.path, 5 ) == "unix:" ) return ioConnect( mid( arguments.path, 6, len( arguments.path ) ) );
+		return ioOpen( arguments.path );
+	}
+
+	/**
+	 * Waits until one of the descriptors is ready.
+	 *
+	 * @param fds The descriptors.
+	 * @param ms How long to wait at most, in milliseconds (-1 for ever).
+	 *
+	 * @return The ready descriptors (empty after the timeout).
+	 */
+	function wait( fds, ms ) { return ioWait( arguments.fds, arguments.ms ); }
+
+	/**
+	 * Reads what a descriptor has into its buffer.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return Bytes added; 0 at the end of the stream; -1 when nothing was there.
+	 */
+	function fill( fd ) { return ioFill( arguments.fd ); }
+
+	/**
+	 * The next whole line in a descriptor's buffer.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return The line without its newline, or null when no whole line is there. Throws for a line over 1 MiB.
+	 */
+	function line( fd ) { return ioTakeLine( arguments.fd, 1048576 ); }
+
+	/**
+	 * Exactly n buffered bytes.
+	 *
+	 * @param fd The descriptor.
+	 * @param n How many.
+	 *
+	 * @return The bytes as binary, or null while fewer are there.
+	 */
+	function bytes( fd, n ) { return ioTakeBytes( arguments.fd, arguments.n ); }
+
+	/**
+	 * Writes n buffered bytes of one descriptor to another, without passing them through BoxLang.
+	 *
+	 * @param from The descriptor whose buffer holds them.
+	 * @param to Where they go.
+	 * @param n How many.
+	 *
+	 * @return true when written, false while fewer are buffered.
+	 */
+	function move( from, to, n ) { return ioMove( arguments.from, arguments.to, arguments.n, 2000 ); }
+
+	/**
+	 * Writes text or binary.
+	 *
+	 * @param fd The descriptor.
+	 * @param data The text or binary.
+	 *
+	 * @return The bytes written. Throws after 5 seconds without progress.
+	 */
+	function write( fd, data ) { return ioWrite( arguments.fd, arguments.data, 5000 ); }
+
+	/**
+	 * Closes a descriptor and drops its buffer.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function close( fd ) { ioClose( arguments.fd ); }
+
+	/**
+	 * Starts a program with piped input and output.
+	 *
+	 * @param argv The program and its arguments.
+	 *
+	 * @return { pid, in, out }.
+	 */
+	function spawn( argv ) { return ioSpawn( arguments.argv ); }
+
+	/**
+	 * Collects a finished child.
+	 *
+	 * @param pid The child.
+	 *
+	 * @return Its exit code, or null while it runs.
+	 */
+	function reap( pid ) { return ioReap( arguments.pid ); }
+
+	/**
+	 * Signals a child.
+	 *
+	 * @param pid The child.
+	 * @param signal The signal number (15 by default).
+	 *
+	 * @return Nothing.
+	 */
+	function kill( pid, signal = 15 ) { ioKill( arguments.pid, arguments.signal ); }
+
+	/**
+	 * Listens on a unix socket.
+	 *
+	 * @param path The socket file (replaced if there).
+	 * @param mode Its permission bits, as a number.
+	 *
+	 * @return The listening descriptor.
+	 */
+	function listen( path, mode = 384 ) { return ioListen( arguments.path, arguments.mode ); }
+
+	/**
+	 * Takes one waiting client.
+	 *
+	 * @param fd The listening descriptor.
+	 *
+	 * @return The client's descriptor, or null.
+	 */
+	function accept( fd ) { return ioAccept( arguments.fd ); }
+
+	/**
+	 * Opens the loopback camera for writing NV12 frames.
+	 *
+	 * @param path The video device.
+	 * @param width Frame width.
+	 * @param height Frame height.
+	 *
+	 * @return The descriptor.
+	 */
+	function cameraOpen( path, width, height ) { return camOpen( arguments.path, arguments.width, arguments.height ); }
+
+	/**
+	 * Asks the loopback camera to report how many apps read it.
+	 *
+	 * @param fd The camera descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function cameraSubscribe( fd ) { camSubscribe( arguments.fd ); }
+
+	/**
+	 * How many apps read the camera, from a pending event.
+	 *
+	 * @param fd The camera descriptor.
+	 *
+	 * @return The count, or null when no event is pending.
+	 */
+	function cameraReaders( fd ) { return camReaders( arguments.fd ); }
+
+	/**
+	 * Writes one black frame, so the camera can be found before the host sends any.
+	 *
+	 * @param fd The camera descriptor.
+	 * @param width Frame width.
+	 * @param height Frame height.
+	 *
+	 * @return Nothing.
+	 */
+	function cameraBlack( fd, width, height ) { camBlack( arguments.fd, arguments.width, arguments.height ); }
+
+	/**
+	 * Runs a program to its end.
+	 *
+	 * @param argv The program and its arguments.
+	 * @param timeout Seconds to wait.
+	 *
+	 * @return { exitCode, output }; exit 127 when it cannot start.
+	 */
+	function exec( argv, timeout = 30 ) {
+		var rest = [];
+		for ( var i = 2; i <= arguments.argv.len(); i++ ) rest.append( arguments.argv[ i ] );
+		try {
+			return systemExecute( arguments.argv[ 1 ], rest, arguments.timeout, true );
+		} catch ( any e ) {
+			return { exitCode: 127, output: e.message };
+		}
+	}
+
+	/**
+	 * Runs a program and hands it text on its input.
+	 *
+	 * @param argv The program and its arguments.
+	 * @param input The text or binary to give it.
+	 * @param timeout Seconds to wait.
+	 *
+	 * @return { exitCode, output }.
+	 */
+	function feed( argv, input, timeout = 10 ) {
+		var c = spawn( arguments.argv );
+		try {
+			write( c.in, arguments.input );
+		} catch ( any e ) {
+		}
+		close( c.in );
+		var out = "";
+		var until = getTickCount() + arguments.timeout * 1000;
+		while ( getTickCount() < until ) {
+			wait( [ c.out ], 200 );
+			var n = fill( c.out );
+			if ( n == 0 ) break;
+		}
+		while ( true ) {
+			var l = line( c.out );
+			if ( isNull( l ) ) break;
+			out &= l & chr( 10 );
+		}
+		close( c.out );
+		var code = reap( c.pid );
+		for ( var i = 1; isNull( code ) && i <= 20; i++ ) {
+			sleep( 50 );
+			code = reap( c.pid );
+		}
+		if ( isNull( code ) ) {
+			kill( c.pid, 9 );
+			code = 124;
+		}
+		return { exitCode: code, output: out };
+	}
+
+	/**
+	 * Runs a program and keeps its whole output as binary (an image from wl-paste).
+	 *
+	 * @param argv The program and its arguments.
+	 * @param max The most bytes to keep; more fails.
+	 * @param timeout Seconds to wait.
+	 *
+	 * @return { exitCode, data }: exitCode 125 when the output was larger than max, 124 after the timeout.
+	 */
+	function capture( argv, max, timeout = 10 ) {
+		var c = spawn( arguments.argv );
+		close( c.in );
+		var size = 0;
+		var code = 0;
+		var until = getTickCount() + arguments.timeout * 1000;
+		while ( true ) {
+			if ( getTickCount() > until ) {
+				code = 124;
+				break;
+			}
+			wait( [ c.out ], 200 );
+			var n = fill( c.out );
+			if ( n == 0 ) break;
+			if ( n > 0 ) size += n;
+			if ( size > arguments.max ) {
+				code = 125;
+				break;
+			}
+		}
+		var data = ioTakeAll( c.out );
+		close( c.out );
+		if ( code != 0 ) {
+			kill( c.pid, 9 );
+			reap( c.pid );
+			return { exitCode: code, data: "" };
+		}
+		var rc = reap( c.pid );
+		for ( var i = 1; isNull( rc ) && i <= 40; i++ ) {
+			sleep( 50 );
+			rc = reap( c.pid );
+		}
+		return { exitCode: isNull( rc ) ? 124 : rc, data: data };
+	}
+
+	/**
+	 * A file's bytes.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The binary.
+	 */
+	function binary( path ) { return fileReadBinary( arguments.path ); }
+
+	/**
+	 * A file's size.
+	 *
+	 * @param path The file.
+	 *
+	 * @return Bytes, or -1 when it is not a plain file.
+	 */
+	function size( path ) {
+		if ( !fileExists( arguments.path ) ) return -1;
+		return getFileInfo( arguments.path ).size;
+	}
+
+	/**
+	 * Writes straight to a file, with no temporary file (a sysfs parameter).
+	 *
+	 * @param path The file.
+	 * @param content The text.
+	 *
+	 * @return Nothing.
+	 */
+	function put( path, content ) { fileWrite( arguments.path, arguments.content ); }
+
+	/**
+	 * Whether a file or device is there.
+	 *
+	 * @param path The path.
+	 *
+	 * @return true or false.
+	 */
+	function exists( path ) { return fileExists( arguments.path ) || directoryExists( arguments.path ); }
+
+	/**
+	 * A file's text.
+	 *
+	 * @param path The file.
+	 * @param fallback What to give when it cannot be read.
+	 *
+	 * @return The text.
+	 */
+	function read( path, fallback = "" ) {
+		try {
+			return fileExists( arguments.path ) ? fileRead( arguments.path ) : arguments.fallback;
+		} catch ( any e ) {
+			return arguments.fallback;
+		}
+	}
+
+	/**
+	 * Writes a file through a temporary file and a rename, creating its folder.
+	 *
+	 * @param path The file.
+	 * @param content The text.
+	 *
+	 * @return Nothing.
+	 */
+	function save( path, content ) {
+		var dir = getDirectoryFromPath( arguments.path );
+		if ( len( dir ) && !directoryExists( dir ) ) directoryCreate( dir, true, true );
+		var tmp = arguments.path & ".tmp";
+		fileWrite( tmp, arguments.content );
+		fileMove( tmp, arguments.path );
+	}
+
+	/**
+	 * Removes a file if it is there.
+	 *
+	 * @param path The file.
+	 *
+	 * @return Nothing.
+	 */
+	function remove( path ) {
+		if ( fileExists( arguments.path ) ) fileDelete( arguments.path );
+	}
+
+	/**
+	 * The names in a folder.
+	 *
+	 * @param dir The folder.
+	 *
+	 * @return The names, sorted; empty when the folder is not there.
+	 */
+	function list( dir ) {
+		if ( !directoryExists( arguments.dir ) ) return [];
+		var names = [];
+		for ( var p in directoryList( arguments.dir, false, "name" ) ) names.append( p );
+		names.sort( "textnocase" );
+		return names;
+	}
+
+	/**
+	 * An environment variable.
+	 *
+	 * @param name The variable.
+	 * @param fallback What to give when it is not set.
+	 *
+	 * @return Its value.
+	 */
+	function env( name, fallback = "" ) {
+		var v = server.system.environment[ arguments.name ] ?: "";
+		return len( v ) ? v : arguments.fallback;
+	}
+
+	/**
+	 * Milliseconds on a clock that only goes forward.
+	 *
+	 * @return The tick count.
+	 */
+	function ticks() { return getTickCount(); }
+
+	/**
+	 * Waits.
+	 *
+	 * @param ms Milliseconds.
+	 *
+	 * @return Nothing.
+	 */
+	function pause( ms ) { sleep( arguments.ms ); }
+
+	/**
+	 * The time now as ISO 8601 UTC.
+	 *
+	 * @return For example 2026-12-11T10:02:00Z.
+	 */
+	function stamp() { return dateTimeFormat( dateConvert( "local2utc", now() ), "yyyy-mm-dd'T'HH:nn:ss'Z'" ); }
+}

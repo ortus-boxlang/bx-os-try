@@ -1,0 +1,78 @@
+/**
+ * The exit codes of every bxos-try command, by name: the same table as bxos (bxos.util.Exit), so scripts read both programs alike.
+ * Pass a name wherever a code is expected (`variables.out.say( "precondition", ... )`); a number still works. A name not in the table
+ * throws, so a typo cannot become a wrong exit code.
+ *   ok 0           done, or nothing to do
+ *   negative 1     a check came out negative (`host get` of a setting the host did not send; sudo was not approved)
+ *   usage 2        bad usage
+ *   precondition 4 the machine is not ready (no Try BxOS app, a bridge that is not running, a file that is not a PAM policy)
+ *   failed 6       what was asked for failed (a package that did not install)
+ *   internal 9     internal error (Main.bxs)
+ */
+class {
+
+	/**
+	 * Creates the table.
+	 *
+	 * @return The Exit.
+	 */
+	function init() {
+		variables.table = { ok: 0, negative: 1, usage: 2, timeout: 3, precondition: 4, failed: 6, internal: 9 };
+		return this;
+	}
+
+	/**
+	 * Turns a code name into its number.
+	 *
+	 * @param c A name from the table, or a number (returned as it is).
+	 *
+	 * @return The exit code.
+	 */
+	function code( c ) {
+		if ( isNumeric( arguments.c ) ) return arguments.c;
+		if ( !structKeyExists( variables.table, arguments.c ) ) throw( type = "Exit.name", message = "Unknown exit code name: " & arguments.c );
+		return variables.table[ arguments.c ];
+	}
+
+	/**
+	 * Done, or nothing to do.
+	 *
+	 * @return 0.
+	 */
+	function ok() { return 0; }
+
+	/**
+	 * A check came out negative.
+	 *
+	 * @return 1.
+	 */
+	function negative() { return 1; }
+
+	/**
+	 * Bad usage.
+	 *
+	 * @return 2.
+	 */
+	function usage() { return 2; }
+
+	/**
+	 * The machine is not ready.
+	 *
+	 * @return 4.
+	 */
+	function precondition() { return 4; }
+
+	/**
+	 * What was asked for failed.
+	 *
+	 * @return 6.
+	 */
+	function failed() { return 6; }
+
+	/**
+	 * An internal error.
+	 *
+	 * @return 9.
+	 */
+	function internal() { return 9; }
+}

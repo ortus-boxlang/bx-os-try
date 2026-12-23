@@ -1,0 +1,31 @@
+/**
+ * `bxos-try timezone follow on|off`: Follow the host's time zone or not (root). A thin handler over bxtry.models.timezone.TimezoneFollow.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Follows the host's time zone, or stops following it (root).",
+			mutates: true,
+			arguments: [ { name: "state", required: true, choices: [ "on", "off" ], desc: "on to follow" } ],
+			examples: [ "bxos-try timezone follow off" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var state = new bxtry.models.timezone.TimezoneFollow( variables.io ).set( input.argument( "state" ) == "on" );
+		return variables.out.say( "ok", { follow: state }, input.isJson(), [ "follow the host's time zone: " & state ] );
+	}
+}

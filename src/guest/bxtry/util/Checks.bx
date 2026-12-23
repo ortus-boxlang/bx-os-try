@@ -1,0 +1,146 @@
+/**
+ * The value rules every part of bxos-try shares: what a time zone, a keyboard layout, a file name or a shared folder name may look like.
+ * Host settings (models.host.HostSettings) and the bridges check what the host sends with the same rules, so a value the boot accepts is
+ * a value the running machine accepts too. Patterns are whole-value regular expressions (anchored by matches()).
+ */
+class {
+
+	/**
+	 * Every named pattern.
+	 *
+	 * @return A struct: name to regular expression.
+	 */
+	function patterns() {
+		return {
+			"zone": "UTC|[A-Z][A-Za-z_-]+(/[A-Za-z0-9_+-]+){1,2}",
+			"layout": "[a-z]{2,10}",
+			"variant": "[A-Za-z0-9_-]{0,32}",
+			"model": "[a-z0-9_]{0,32}",
+			"locale": "[a-z]{2,3}(_[A-Z]{2})?(\.UTF-8)?(@[a-z]+)?",
+			"hostname": "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?",
+			"user": "[a-z_][a-z0-9_-]{0,31}",
+			"label": "[^\x00-\x1f\x7f]+",
+			"package": "bxos-try-[0-9][A-Za-z0-9.+_]*-[0-9]+-(x86_64|aarch64|any)\.pkg\.tar\.zst"
+		};
+	}
+
+	/**
+	 * One named pattern.
+	 *
+	 * @param name A name from patterns().
+	 *
+	 * @return The regular expression.
+	 */
+	function pattern( name ) {
+		var all = patterns();
+		if ( !all.keyExists( arguments.name ) ) throw( type = "BxTry.Checks", message = "no pattern " & arguments.name );
+		return all[ arguments.name ];
+	}
+
+	/**
+	 * Tells whether a whole value matches a named pattern.
+	 *
+	 * @param name A name from patterns().
+	 * @param value The value.
+	 *
+	 * @return True when it matches.
+	 */
+	function matches( name, value ) {
+		return isSimpleValue( arguments.value ) && reFind( "^(" & pattern( arguments.name ) & ")$", arguments.value ) > 0;
+	}
+
+	/**
+	 * Tells whether a time zone is safe to hand to timedatectl: the pattern, and no "..".
+	 *
+	 * @param zone The zone, for example Europe/Madrid.
+	 *
+	 * @return True when it is.
+	 */
+	function isZone( zone ) { return matches( "zone", arguments.zone ) && !find( "..", arguments.zone ); }
+
+	/**
+	 * A file name from another machine made safe to save: the last path part, no control characters, not hidden.
+	 *
+	 * @param name The name as sent.
+	 *
+	 * @return The safe name, or "" when nothing safe is left.
+	 */
+	function fileName( name ) {
+		var n = listLast( replace( arguments.name, "\", "/", "all" ), "/" );
+		n = reReplace( n, "[\x00-\x1f\x7f]", "", "all" );
+		if ( !len( n ) || left( n, 1 ) == "." ) return "";
+		return n;
+	}
+
+	/**
+	 * The shared folder's name, sent base64url so any name survives the kernel command line.
+	 *
+	 * @param encoded The base64url text.
+	 *
+	 * @return The name, or "" when it is not a plain folder name (empty, ".", "..", a slash, control characters, spaces at the ends, over 64 characters).
+	 */
+	function folderName( encoded ) {
+		var b = replace( replace( arguments.encoded, "-", "+", "all" ), "_", "/", "all" );
+		while ( len( b ) % 4 ) b &= "=";
+		var name = "";
+		try {
+			name = charsetEncode( binaryDecode( b, "base64" ), "utf-8" );
+		} catch ( any e ) {
+			return "";
+		}
+		if ( !len( name ) || len( name ) > 64 ) return "";
+		if ( name == "." || name == ".." || find( "/", name ) ) return "";
+		if ( reFind( "[\x00-\x1f\x7f]", name ) ) return "";
+		return trim( name ) == name ? name : "";
+	}
+
+	/**
+	 * Percent-encodes a path for a file:// URI.
+	 *
+	 * @param path The path.
+	 *
+	 * @return The encoded path (letters, digits and /._~- stay as they are).
+	 */
+	function uriEncode( path ) {
+		var out = "";
+		for ( var i = 1; i <= len( arguments.path ); i++ ) {
+			var c = mid( arguments.path, i, 1 );
+			if ( reFind( "^[A-Za-z0-9/._~-]$", c ) ) {
+				out &= c;
+				continue;
+			}
+			var hex = uCase( binaryEncode( charsetDecode( c, "utf-8" ), "hex" ) );
+			for ( var j = 1; j < len( hex ); j += 2 ) out &= "%" & mid( hex, j, 2 );
+		}
+		return out;
+	}
+
+	/**
+	 * Decodes a percent-encoded path from a file:// URI.
+	 *
+	 * @param text The encoded text.
+	 *
+	 * @return The path (UTF-8 sequences are joined back into characters).
+	 */
+	function uriDecode( text ) {
+		var out = "";
+		var hex = "";
+		var i = 1;
+		while ( i <= len( arguments.text ) ) {
+			var c = mid( arguments.text, i, 1 );
+			if ( c == "%" && i + 2 <= len( arguments.text ) && reFind( "^[0-9A-Fa-f]{2}$", mid( arguments.text, i + 1, 2 ) ) ) {
+				hex &= mid( arguments.text, i + 1, 2 );
+				i += 3;
+				continue;
+			}
+			if ( len( hex ) ) {
+				out &= charsetEncode( binaryDecode( hex, "hex" ), "utf-8" );
+				hex = "";
+			}
+			out &= c;
+			i++;
+		}
+		if ( len( hex ) ) out &= charsetEncode( binaryDecode( hex, "hex" ), "utf-8" );
+		return out;
+	}
+}

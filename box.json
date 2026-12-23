@@ -1,0 +1,19 @@
+{
+	"name": "bx-os-try",
+	"slug": "bx-os-try",
+	"version": "1.0.0",
+	"shortDescription": "Try BxOS: the desktop app (src/desktop, planned) and bxos-try, its guest package (src/guest)",
+	"toolchain": {
+		"matchbox": {
+			"version": "1.0.0",
+			"repo": "https://github.com/ortus-boxlang/matchbox",
+			"ref": "develop",
+			"downloads": "https://downloads.ortussolutions.com/ortussolutions/matchbox",
+			"channel": "snapshot",
+			"note": "The official MatchBox snapshot, which MatchBox CI builds from its `develop` branch on every push. BxOS needs what is in develop now: the VM fixes (break in nested loops, closed stdout, variables.fn(), switch var slots and default jump, panic messages, struct built-ins on the variables scope, len() and find() counting characters), the terminal UI canvas with native runner support (the bif-tui feature), classes stored once and resources. Switch to a stable release once one ships with them."
+		},
+		"rust": {
+			"channel": "stable"
+		}
+	}
+}

@@ -1,0 +1,38 @@
+/**
+ * A unix socket that sends event lines, for example Hyprland's .socket2.sock. The path comes from a closure so it is worked out at each
+ * open (the socket may not exist yet when the bridge starts).
+ */
+class extends="bxtry.sources.BaseSource" {
+
+	/**
+	 * Creates the source, closed.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param where A function that returns the socket path, or "" when there is none yet.
+	 *
+	 * @return The source.
+	 */
+	function init( io, where ) {
+		super.init( arguments.io );
+		variables.where = arguments.where;
+		return this;
+	}
+
+	/**
+	 * Connects when closed.
+	 *
+	 * @return True when connected afterwards.
+	 */
+	function open() {
+		if ( variables.fd >= 0 ) return true;
+		var getPath = variables.where;
+		var path = getPath();
+		if ( !len( path ) ) return false;
+		try {
+			variables.fd = variables.io.open( "unix:" & path );
+		} catch ( any e ) {
+			variables.fd = -1;
+		}
+		return variables.fd >= 0;
+	}
+}

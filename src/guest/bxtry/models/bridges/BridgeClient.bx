@@ -1,0 +1,67 @@
+/**
+ * The other end of a user bridge's local socket ($XDG_RUNTIME_DIR/bxos-try/NAME.sock): commands such as `bxos-try open` send one JSON
+ * request and read one JSON reply. See bxtry.core.LocalBridge for the bridge side.
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * The socket of a bridge.
+	 *
+	 * @param name The bridge, for example open.
+	 *
+	 * @return The socket path.
+	 */
+	function socket( name ) { return variables.io.env( "XDG_RUNTIME_DIR", "/run/user/1000" ) & "/bxos-try/" & arguments.name & ".sock"; }
+
+	/**
+	 * Sends a request and waits for the reply.
+	 *
+	 * @param name The bridge.
+	 * @param req The request, for example { op: "open", target: "https://boxlang.io" }.
+	 * @param waitMs How long to wait for the reply.
+	 *
+	 * @return The reply (ok is true). Throws BxTry.Precondition when the bridge is not running or does not answer, and BxTry.Usage when it refuses the request.
+	 */
+	function ask( name, req, waitMs = 5000 ) {
+		var fd = -1;
+		try {
+			fd = variables.io.open( "unix:" & socket( arguments.name ) );
+		} catch ( any e ) {
+			preconditionError( "the " & arguments.name & " bridge is not running (is this a Try BxOS machine with the app connected?)" );
+		}
+		var reply = "";
+		try {
+			reply = exchange( fd, arguments.req, arguments.waitMs );
+		} catch ( any e ) {
+			reply = "";
+		}
+		variables.io.close( fd );
+		if ( !isJSON( reply ) ) preconditionError( "no answer from the " & arguments.name & " bridge" );
+		var r = jsonDeserialize( reply );
+		if ( !isStruct( r ) ) preconditionError( "no answer from the " & arguments.name & " bridge" );
+		if ( !( r.ok ?: false ) ) usageError( r.error ?: "the " & arguments.name & " bridge refused the request" );
+		return r;
+	}
+
+	/**
+	 * Writes the request and reads one reply line.
+	 *
+	 * @param fd The open socket.
+	 * @param req The request.
+	 * @param waitMs How long to wait.
+	 *
+	 * @return The reply line, or "" when none came in time.
+	 */
+	function exchange( fd, req, waitMs ) {
+		variables.io.write( arguments.fd, jsonSerialize( arguments.req ) & chr( 10 ) );
+		var until = variables.io.ticks() + arguments.waitMs;
+		while ( variables.io.ticks() < until ) {
+			variables.io.wait( [ arguments.fd ], 500 );
+			var n = variables.io.fill( arguments.fd );
+			var l = variables.io.line( arguments.fd );
+			if ( !isNull( l ) ) return l;
+			if ( n == 0 ) break;
+		}
+		return "";
+	}
+}

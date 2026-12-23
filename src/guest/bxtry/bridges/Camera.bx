@@ -1,0 +1,160 @@
+/**
+ * The camera bridge (user): the host's camera as "Host Camera" (/dev/video42, v4l2loopback, NV12 1280x720). The device is primed with
+ * a black frame; when an app opens it the host is asked to start ({ "type": "start", width, height, format: "nv12" }), and when the last
+ * app closes it, to stop. Frames ({ "type": "frame", width, height, bytes }) move from the port to the device without passing through
+ * BoxLang.
+ */
+class extends="bxtry.core.PayloadBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.cam = -1;
+		variables.readers = 0;
+		variables.streaming = false;
+		variables.width = 1280;
+		variables.height = 720;
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return camera.
+	 */
+	function name() { return "camera"; }
+
+	/**
+	 * Frames are the only payloads.
+	 *
+	 * @return { frame: one NV12 frame }.
+	 */
+	function payloads() { return { "frame": frameBytes() }; }
+
+	/**
+	 * Takes only frames of the exact size.
+	 *
+	 * @param m The frame message.
+	 *
+	 * @return True when width, height and bytes match.
+	 */
+	function acceptPayload( m ) {
+		return ( arguments.m.width ?: 0 ) == variables.width && ( arguments.m.height ?: 0 ) == variables.height && ( arguments.m.bytes ?: 0 ) == frameBytes();
+	}
+
+	/**
+	 * Frames go straight to the camera device.
+	 *
+	 * @param m The message.
+	 *
+	 * @return The camera descriptor, or 0 when it is not open.
+	 */
+	function sink( m ) { return variables.cam >= 0 ? variables.cam : 0; }
+
+	/**
+	 * The loopback device.
+	 *
+	 * @return BXOS_TRY_CAMERA, or /dev/video42.
+	 */
+	function device() { return variables.io.env( "BXOS_TRY_CAMERA", "/dev/video42" ); }
+
+	/**
+	 * The size of one NV12 frame.
+	 *
+	 * @return Bytes.
+	 */
+	function frameBytes() { return variables.width * variables.height * 3 / 2; }
+
+	/**
+	 * Opens the camera; starts at once when an app is already reading.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() {
+		openCamera();
+		if ( variables.readers > 0 ) start();
+	}
+
+	/**
+	 * The host went away: no stream.
+	 *
+	 * @return Nothing.
+	 */
+	function onClosed() { variables.streaming = false; }
+
+	/**
+	 * Opens the device, sets the format, writes a black frame and subscribes to reader events.
+	 *
+	 * @return True when open.
+	 */
+	function openCamera() {
+		if ( variables.cam >= 0 ) return true;
+		if ( !variables.io.exists( device() ) ) return false;
+		try {
+			variables.cam = variables.io.cameraOpen( device(), variables.width, variables.height );
+			variables.io.cameraBlack( variables.cam, variables.width, variables.height );
+			variables.io.cameraSubscribe( variables.cam );
+		} catch ( any e ) {
+			if ( variables.cam >= 0 ) variables.io.close( variables.cam );
+			variables.cam = -1;
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * The camera's event descriptor.
+	 *
+	 * @return [ camera ] while it is open.
+	 */
+	function sources() { return variables.cam >= 0 ? [ variables.cam ] : []; }
+
+	/**
+	 * Counts readers from the camera's events and starts or stops the stream.
+	 *
+	 * @param fd The camera.
+	 *
+	 * @return Nothing.
+	 */
+	function onSource( fd ) {
+		while ( true ) {
+			var n = variables.io.cameraReaders( arguments.fd );
+			if ( isNull( n ) ) break;
+			variables.readers = n;
+		}
+		if ( variables.readers > 0 && !variables.streaming ) start();
+		else if ( variables.readers == 0 && variables.streaming ) stop();
+	}
+
+	/**
+	 * Tries again to open a camera that was not there (the module loads after boot).
+	 *
+	 * @return Nothing.
+	 */
+	function tick() { if ( isReady() && variables.cam < 0 ) openCamera(); }
+
+	/**
+	 * Asks the host to start sending frames.
+	 *
+	 * @return Nothing.
+	 */
+	function start() { if ( send( "start", { "width": variables.width, "height": variables.height, "format": "nv12" } ) ) variables.streaming = true; }
+
+	/**
+	 * Asks the host to stop.
+	 *
+	 * @return Nothing.
+	 */
+	function stop() {
+		send( "stop" );
+		variables.streaming = false;
+	}
+}

@@ -1,0 +1,69 @@
+/**
+ * `bxos-try help [COMMAND...]`: Lists the commands, or shows one command's usage, summary and examples. Reads the generated
+ * bxtry.CommandIndex, so it always matches the commands that exist.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Lists the commands, or shows how to use one.",
+			mutates: false,
+			arguments: [ { name: "command", variadic: true, desc: "A command, for example host get" } ],
+			examples: [ "bxos-try help", "bxos-try help host get" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var index = bxtry.CommandIndex::all();
+		var words = input.list( "command" );
+		if ( words.len() ) {
+			var found = bxtry.core.CommandSchema::find( index, words );
+			if ( !len( found.path ) || found.used != words.len() ) return variables.out.usage( "no command " & words.toList( " " ) & " (bxos-try help lists them)", input.isJson() );
+			return variables.out.say( "ok", { command: found.path, description: found.description }, input.isJson(), commandLines( found.path, found.description ) );
+		}
+		var lines = [ "bxos-try " & variables.cli.version() & ": the Try BxOS guest side (bx-os/docs/try/guest-package.md)", "" ];
+		var shown = {};
+		for ( var path in structKeyArray( index ).sort( "text" ) ) {
+			if ( index[ path ].hidden ?: false ) continue;
+			shown[ path ] = index[ path ].summary;
+			lines.append( "  " & left( path & repeatString( " ", 22 ), max( 22, len( path ) ) ) & "  " & index[ path ].summary );
+		}
+		lines.append( [ "", "Run bxos-try help COMMAND for its usage. Add --json for JSON." ], true );
+		return variables.out.say( "ok", { commands: shown }, input.isJson(), lines );
+	}
+
+	/**
+	 * One command's help.
+	 *
+	 * @param path The command words.
+	 * @param description Its description.
+	 *
+	 * @return Lines: usage, summary, flags and examples.
+	 */
+	function commandLines( path, description ) {
+		var out = [ bxtry.core.CommandSchema::usage( arguments.path, arguments.description ), "", arguments.description.summary ];
+		var flags = arguments.description.flags ?: [];
+		if ( flags.len() ) {
+			out.append( [ "", "Flags:" ], true );
+			for ( var f in flags ) out.append( "  --" & f.name & "  " & ( f.desc ?: "" ) );
+		}
+		var examples = arguments.description.examples ?: [];
+		if ( examples.len() ) {
+			out.append( [ "", "Examples:" ], true );
+			for ( var e in examples ) out.append( "  " & e );
+		}
+		return out;
+	}
+}

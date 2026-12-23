@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: the host's camera as Host Camera
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.camera
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge camera
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

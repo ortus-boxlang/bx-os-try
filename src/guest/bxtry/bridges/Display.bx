@@ -1,0 +1,113 @@
+/**
+ * The display bridge (user): sends the outputs Hyprland reports (`hyprctl monitors -j`) when the host says hello, when Hyprland's event
+ * socket says a monitor came, went or the config reloaded, and every 30 seconds when they changed. The host uses it to size the window.
+ */
+class extends="bxtry.core.ReportBridge" {
+
+	/**
+	 * Creates the bridge and its Hyprland event source.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		var sio = arguments.io;
+		watch( "events", new bxtry.sources.SocketSource( arguments.io, () => {
+					var sig = sio.env( "HYPRLAND_INSTANCE_SIGNATURE" );
+					return len( sig ) ? sio.env( "XDG_RUNTIME_DIR", "/run/user/1000" ) & "/hypr/" & sig & "/.socket2.sock" : "";
+				} ) );
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return display.
+	 */
+	function name() { return "display"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return outputs.
+	 */
+	function messageType() { return "outputs"; }
+
+	/**
+	 * Looks every 30 seconds (events do the rest).
+	 *
+	 * @return 30000.
+	 */
+	function every() { return 30000; }
+
+	/**
+	 * Opens the event socket, then sends the outputs.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() {
+		source( "events" ).open();
+		super.onReady();
+	}
+
+	/**
+	 * Reopens the event socket when it went away, then looks for a change.
+	 *
+	 * @return Nothing.
+	 */
+	function tick() {
+		source( "events" ).open();
+		super.tick();
+	}
+
+	/**
+	 * Sends the outputs again after a monitor event.
+	 *
+	 * @param key The source (events).
+	 * @param lines Hyprland event lines (EVENT>>DATA).
+	 *
+	 * @return Nothing.
+	 */
+	function onLines( key, lines ) {
+		var changed = false;
+		for ( var l in arguments.lines ) if ( reFind( "^(monitoradded|monitorremoved|monitoraddedv2|monitorremovedv2|configreloaded)>>", l ) ) changed = true;
+		if ( changed && isReady() ) report();
+	}
+
+	/**
+	 * The outputs.
+	 *
+	 * @return { outputs }.
+	 */
+	function snapshot() { return { "outputs": outputs() }; }
+
+	/**
+	 * Hyprland's monitors, with only what the host needs.
+	 *
+	 * @return An array of { name, x, y, width, height, scale, focused }; empty when Hyprland does not answer.
+	 */
+	function outputs() {
+		var r = variables.io.exec( [ "hyprctl", "monitors", "-j" ], 5 );
+		if ( r.exitCode != 0 || !isJSON( trim( r.output ) ) ) return [];
+		var list = jsonDeserialize( trim( r.output ) );
+		if ( !isArray( list ) ) return [];
+		var out = [];
+		for ( var m in list ) {
+			if ( !isStruct( m ) ) continue;
+			out.append( {
+					"name": m.name ?: "",
+					"x": m.x ?: 0,
+					"y": m.y ?: 0,
+					"width": m.width ?: 0,
+					"height": m.height ?: 0,
+					"scale": m.scale ?: 1,
+					"focused": ( m.focused ?: false ) ? true : false
+				} );
+		}
+		return out;
+	}
+}

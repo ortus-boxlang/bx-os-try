@@ -1,0 +1,36 @@
+/**
+ * `bxos-try audio use output|input ID`: Asks the host to switch to one of its sound devices.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Switches the host to one of its sound devices.",
+			mutates: true,
+			arguments: [
+				{ name: "kind", required: true, choices: [ "output", "input" ], desc: "Speakers or microphone" },
+				{ name: "id", required: true, desc: "The device id from bxos-try audio" }
+			],
+			examples: [ "bxos-try audio use output 2" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var kind = input.argument( "kind" );
+		var id = input.argument( "id" );
+		new bxtry.models.bridges.BridgeClient( variables.io ).ask( "audio-devices", { op: "use", kind: kind, id: id } );
+		return variables.out.say( "ok", { kind: kind, id: id }, input.isJson(), [ "the host uses " & kind & " " & id ] );
+	}
+}

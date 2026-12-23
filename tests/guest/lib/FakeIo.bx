@@ -1,0 +1,665 @@
+/**
+ * A stand-in for bxtry.util.Io in the .bxs tests: descriptors are queues, commands answer from a table, files live in a struct,
+ * time is virtual.
+ *
+ *     io = new lib.FakeIo();
+ *     io.answer( "wl-paste --list-types", 0, "text/plain" );   // the longest matching prefix wins
+ *     fd = io.open( "unix:/x" );  io.push( fd, '{"v":1,...}' & chr( 10 ) );  io.sent( fd )   // what the guest wrote
+ *     io.files[ "/run/x" ] = "text";  io.envs[ "HOME" ] = "/home/sam"
+ */
+class {
+	/**
+	 * Creates an empty fake: no files, no descriptors, the clock at 1,000,000 ms.
+	 *
+	 * @return The fake.
+	 */
+	function init() {
+		variables.next = 10;
+		variables.fds = {};
+		variables.table = {};
+		variables.calls = [];
+		variables.fed = [];
+		variables.clock = 1000000;
+		variables.refuse = {};
+		variables.opened = [];
+		variables.children = {};
+		variables.cams = {};
+		this.files = {};
+		this.envs = {};
+		this.dirs = {};
+		this.listeners = {};
+		return this;
+	}
+
+	// ---- test controls ----
+
+	/**
+	 * Sets how a command answers: the longest matching prefix wins; other commands exit 0 with no output.
+	 *
+	 * @param prefix The start of the command line.
+	 * @param code The exit code.
+	 * @param output The output.
+	 *
+	 * @return This fake.
+	 */
+	function answer( prefix, code, output = "" ) { variables.table[ arguments.prefix ] = { exitCode: arguments.code, output: arguments.output }; return this; }
+
+	/**
+	 * Makes open() of a path fail until allow().
+	 *
+	 * @param path The path.
+	 *
+	 * @return This fake.
+	 */
+	function refuse( path ) { variables.refuse[ arguments.path ] = true; return this; }
+
+	/**
+	 * Lets open() of a refused path work again.
+	 *
+	 * @param path The path.
+	 *
+	 * @return This fake.
+	 */
+	function allow( path ) { variables.refuse.delete( arguments.path ); return this; }
+
+	/**
+	 * Queues text for the guest to read from a descriptor.
+	 *
+	 * @param fd The descriptor.
+	 * @param text The text.
+	 *
+	 * @return This fake.
+	 */
+	function push( fd, text ) { variables.fds[ arguments.fd ].inbox.append( arguments.text ); return this; }
+
+	/**
+	 * Ends a descriptor: once its queue is read, reads report the end.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return This fake.
+	 */
+	function hangup( fd ) { variables.fds[ arguments.fd ].eof = true; return this; }
+
+	/**
+	 * Every command line run, spawned or written with put, in order.
+	 *
+	 * @return An array of lines.
+	 */
+	function calls() { return variables.calls; }
+
+	/**
+	 * Every command given input with feed().
+	 *
+	 * @return An array of { argv, input }.
+	 */
+	function fed() { return variables.fed; }
+
+	/**
+	 * Every path open() and cameraOpen() were asked for.
+	 *
+	 * @return An array of paths.
+	 */
+	function opened() { return variables.opened; }
+
+	/**
+	 * The newest descriptor.
+	 *
+	 * @return Its number.
+	 */
+	function lastFd() { return variables.next - 1; }
+
+	/**
+	 * Whether the guest closed a descriptor.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return True when closed or never made.
+	 */
+	function isClosed( fd ) { return !variables.fds.keyExists( arguments.fd ) || variables.fds[ arguments.fd ].closed; }
+
+	/**
+	 * Everything the guest wrote to a descriptor.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return The text.
+	 */
+	function raw( fd ) { return variables.fds[ arguments.fd ].out; }
+
+	/**
+	 * A spawned child.
+	 *
+	 * @param pid Its pid.
+	 *
+	 * @return { pid, in, out, argv, killed, code }.
+	 */
+	function child( pid ) { return variables.children[ arguments.pid ]; }
+
+	/**
+	 * A fake camera.
+	 *
+	 * @param fd Its descriptor.
+	 *
+	 * @return { width, height, events, black, subscribed }.
+	 */
+	function cam( fd ) { return variables.cams[ arguments.fd ]; }
+
+	/**
+	 * Queues a reader count for the camera to report.
+	 *
+	 * @param fd The camera descriptor.
+	 * @param n How many apps read it.
+	 *
+	 * @return This fake.
+	 */
+	function setReaders( fd, n ) { variables.cams[ arguments.fd ].events.append( arguments.n ); return this; }
+
+	/**
+	 * Whether a command starting with a prefix was run.
+	 *
+	 * @param prefix The start of the command line.
+	 *
+	 * @return True when one was.
+	 */
+	function ran( prefix ) {
+		for ( var c in variables.calls ) if ( left( c, len( arguments.prefix ) ) == arguments.prefix ) return true;
+		return false;
+	}
+
+	/**
+	 * What the guest wrote to a descriptor, split into lines.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return An array of lines.
+	 */
+	function sent( fd ) {
+		var lines = [];
+		for ( var l in listToArray( variables.fds[ arguments.fd ].out, chr( 10 ) ) ) lines.append( l );
+		return lines;
+	}
+
+	/**
+	 * The messages the guest wrote to a descriptor, decoded; lines that are not JSON and framed payloads are skipped.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return An array of structs.
+	 */
+	function messages( fd ) {
+		var out = [];
+		var rest = variables.fds[ arguments.fd ].out;
+		while ( len( rest ) ) {
+			var i = find( chr( 10 ), rest );
+			if ( !i ) break;
+			var l = left( rest, i - 1 );
+			rest = mid( rest, i + 1, len( rest ) );
+			if ( !isJSON( l ) ) continue;
+			var m = jsonDeserialize( l );
+			out.append( m );
+			if ( isStruct( m ) && m.keyExists( "bytes" ) && isNumeric( m.bytes ) ) rest = mid( rest, m.bytes + 1, len( rest ) );
+		}
+		return out;
+	}
+
+	/**
+	 * The types of the messages the guest wrote.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return An array of type names.
+	 */
+	function types( fd ) {
+		var out = [];
+		for ( var m in messages( arguments.fd ) ) out.append( m.type );
+		return out;
+	}
+
+	/**
+	 * Forgets what the guest wrote to a descriptor.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return This fake.
+	 */
+	function clear( fd ) { variables.fds[ arguments.fd ].out = ""; return this; }
+
+	/**
+	 * Makes a new descriptor.
+	 *
+	 * @param kind port, pipe, listener, client or camera.
+	 *
+	 * @return Its number.
+	 */
+	function make( kind = "port" ) {
+		var fd = variables.next++;
+		variables.fds[ fd ] = { inbox: [], buffer: "", out: "", eof: false, closed: false, kind: arguments.kind };
+		return fd;
+	}
+
+	// ---- the bxtry.Io methods ----
+
+	/**
+	 * Io.open: opens a port, unless the path is refused.
+	 *
+	 * @param path The path.
+	 *
+	 * @return A new descriptor.
+	 */
+	function open( path ) {
+		variables.opened.append( arguments.path );
+		if ( variables.refuse.keyExists( arguments.path ) ) throw( type = "io", message = "cannot open " & arguments.path );
+		return make( "port" );
+	}
+
+	/**
+	 * Io.wait: the descriptors with something to read; when none, the clock moves on by ms.
+	 *
+	 * @param fds The descriptors.
+	 * @param ms The longest wait.
+	 *
+	 * @return The ready descriptors.
+	 */
+	function wait( fds, ms ) {
+		var ready = [];
+		for ( var fd in arguments.fds ) {
+			if ( !variables.fds.keyExists( fd ) ) continue;
+			var f = variables.fds[ fd ];
+			if ( f.inbox.len() || f.eof || len( f.buffer ) ) ready.append( fd );
+			if ( f.kind == "listener" && this.listeners.keyExists( fd ) && this.listeners[ fd ].len() ) ready.append( fd );
+			if ( f.kind == "camera" && variables.cams[ fd ].events.len() ) ready.append( fd );
+		}
+		if ( !ready.len() ) variables.clock += arguments.ms;
+		return ready;
+	}
+
+	/**
+	 * Io.fill: moves the next queued text into the read buffer.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return The bytes moved, 0 at the end, -1 when nothing is queued.
+	 */
+	function fill( fd ) {
+		var f = variables.fds[ arguments.fd ];
+		if ( f.inbox.len() ) {
+			var t = f.inbox[ 1 ];
+			f.inbox.deleteAt( 1 );
+			f.buffer &= t;
+			return len( t );
+		}
+		return f.eof ? 0 : -1;
+	}
+
+	/**
+	 * Io.line: the next whole line from the read buffer.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return The line without its newline, or null when none is whole.
+	 */
+	function line( fd ) {
+		var f = variables.fds[ arguments.fd ];
+		var i = find( chr( 10 ), f.buffer );
+		if ( !i ) {
+			if ( len( f.buffer ) > 1048576 ) throw( type = "io", message = "line too long" );
+			return null;
+		}
+		var l = left( f.buffer, i - 1 );
+		f.buffer = mid( f.buffer, i + 1, len( f.buffer ) );
+		return l;
+	}
+
+	/**
+	 * Io.bytes: takes bytes from the read buffer.
+	 *
+	 * @param fd The descriptor.
+	 * @param n How many.
+	 *
+	 * @return The bytes, or null when fewer are there.
+	 */
+	function bytes( fd, n ) {
+		var f = variables.fds[ arguments.fd ];
+		if ( len( f.buffer ) < arguments.n ) return null;
+		var b = left( f.buffer, arguments.n );
+		f.buffer = mid( f.buffer, arguments.n + 1, len( f.buffer ) );
+		return b;
+	}
+
+	/**
+	 * Io.move: copies bytes from one descriptor's buffer to another descriptor's output.
+	 *
+	 * @param from The source.
+	 * @param to The destination.
+	 * @param n How many.
+	 *
+	 * @return True when they were all there.
+	 */
+	function move( from, to, n ) {
+		var b = bytes( arguments.from, arguments.n );
+		if ( isNull( b ) ) return false;
+		variables.fds[ arguments.to ].out &= b;
+		return true;
+	}
+
+	/**
+	 * Io.write: appends to what the guest wrote.
+	 *
+	 * @param fd The descriptor.
+	 * @param data Text or binary.
+	 *
+	 * @return The length written.
+	 */
+	function write( fd, data ) {
+		var f = variables.fds[ arguments.fd ];
+		if ( f.closed ) throw( type = "io", message = "closed" );
+		var t = isBinary( arguments.data ) ? charsetEncode( arguments.data, "utf-8" ) : toString( arguments.data );
+		f.out &= t;
+		return len( t );
+	}
+
+	/**
+	 * Io.close: marks a descriptor closed.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function close( fd ) { if ( variables.fds.keyExists( arguments.fd ) ) variables.fds[ arguments.fd ].closed = true; }
+
+	/**
+	 * Io.spawn: records the command and makes a child with two pipes.
+	 *
+	 * @param argv The command.
+	 *
+	 * @return { pid, in, out }.
+	 */
+	function spawn( argv ) {
+		var line = arguments.argv.toList( " " );
+		variables.calls.append( "spawn " & line );
+		var c = { pid: variables.next + 5000, in: make( "pipe" ), out: make( "pipe" ), argv: arguments.argv, killed: 0, code: "" };
+		variables.children[ c.pid ] = c;
+		return { pid: c.pid, in: c.in, out: c.out };
+	}
+
+	/**
+	 * Io.reap: the exit code of a child that was killed or whose output ended.
+	 *
+	 * @param pid The child.
+	 *
+	 * @return The exit code, or null while it runs.
+	 */
+	function reap( pid ) {
+		var c = variables.children[ arguments.pid ];
+		if ( c.killed || variables.fds[ c.out ].eof ) return isNumeric( c.code ) ? c.code : 0;
+		return null;
+	}
+
+	/**
+	 * Io.kill: records the signal.
+	 *
+	 * @param pid The child.
+	 * @param signal The signal number.
+	 *
+	 * @return Nothing.
+	 */
+	function kill( pid, signal = 15 ) { variables.children[ arguments.pid ].killed = arguments.signal; }
+
+	/**
+	 * Io.listen: makes a listening socket.
+	 *
+	 * @param path The socket path (recorded as a call).
+	 * @param mode Its file mode.
+	 *
+	 * @return The listener descriptor.
+	 */
+	function listen( path, mode = 384 ) {
+		var fd = make( "listener" );
+		this.listeners[ fd ] = [];
+		variables.calls.append( "listen " & arguments.path );
+		return fd;
+	}
+
+	/**
+	 * Io.accept: takes the next waiting client.
+	 *
+	 * @param fd The listener.
+	 *
+	 * @return The client descriptor, or null.
+	 */
+	function accept( fd ) {
+		if ( !this.listeners[ arguments.fd ].len() ) return null;
+		var c = this.listeners[ arguments.fd ][ 1 ];
+		this.listeners[ arguments.fd ].deleteAt( 1 );
+		return c;
+	}
+
+	/**
+	 * Connects a local client that sends one request line; read its reply with sent().
+	 *
+	 * @param listener The listener.
+	 * @param request The request line.
+	 *
+	 * @return The client descriptor.
+	 */
+	function client( listener, request ) {
+		var c = make( "client" );
+		push( c, arguments.request & chr( 10 ) );
+		this.listeners[ arguments.listener ].append( c );
+		return c;
+	}
+
+	/**
+	 * Io.cameraOpen: opens a fake camera, unless the path is refused.
+	 *
+	 * @param path The device.
+	 * @param width Frame width.
+	 * @param height Frame height.
+	 *
+	 * @return The camera descriptor.
+	 */
+	function cameraOpen( path, width, height ) {
+		variables.opened.append( arguments.path );
+		if ( variables.refuse.keyExists( arguments.path ) ) throw( type = "io", message = "cannot open " & arguments.path );
+		var fd = make( "camera" );
+		variables.cams[ fd ] = { width: arguments.width, height: arguments.height, events: [], black: 0, subscribed: false };
+		return fd;
+	}
+
+	/**
+	 * Io.cameraSubscribe: records the subscription.
+	 *
+	 * @param fd The camera descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function cameraSubscribe( fd ) { variables.cams[ arguments.fd ].subscribed = true; }
+
+	/**
+	 * Io.cameraReaders: the next queued reader count.
+	 *
+	 * @param fd The camera descriptor.
+	 *
+	 * @return The count, or null when none is queued.
+	 */
+	function cameraReaders( fd ) {
+		var c = variables.cams[ arguments.fd ];
+		if ( !c.events.len() ) return null;
+		var n = c.events[ 1 ];
+		c.events.deleteAt( 1 );
+		return n;
+	}
+
+	/**
+	 * Io.cameraBlack: counts black frames.
+	 *
+	 * @param fd The camera descriptor.
+	 * @param width Frame width.
+	 * @param height Frame height.
+	 *
+	 * @return Nothing.
+	 */
+	function cameraBlack( fd, width, height ) { variables.cams[ arguments.fd ].black++; }
+
+	/**
+	 * Io.exec: records the command and answers from the table.
+	 *
+	 * @param argv The command.
+	 * @param timeout Seconds (unused).
+	 *
+	 * @return { exitCode, output }.
+	 */
+	function exec( argv, timeout = 30 ) {
+		var line = arguments.argv.toList( " " );
+		variables.calls.append( line );
+		var best = "";
+		for ( var k in variables.table ) if ( left( line, len( k ) ) == k && len( k ) > len( best ) ) best = k;
+		return len( best ) ? duplicate( variables.table[ best ] ) : { exitCode: 0, output: "" };
+	}
+
+	/**
+	 * Io.feed: records the command and its input, then answers like exec.
+	 *
+	 * @param argv The command.
+	 * @param input Text or binary.
+	 * @param timeout Seconds (unused).
+	 *
+	 * @return { exitCode, output }.
+	 */
+	function feed( argv, input, timeout = 10 ) {
+		variables.fed.append( { argv: arguments.argv.toList( " " ), input: isBinary( arguments.input ) ? charsetEncode( arguments.input, "utf-8" ) : toString( arguments.input ) } );
+		return exec( arguments.argv, arguments.timeout );
+	}
+
+	/**
+	 * Io.capture: answers like exec, with the output as data.
+	 *
+	 * @param argv The command.
+	 * @param max The byte limit (unused).
+	 * @param timeout Seconds (unused).
+	 *
+	 * @return { exitCode, data }.
+	 */
+	function capture( argv, max, timeout = 10 ) {
+		var r = exec( arguments.argv, arguments.timeout );
+		return { exitCode: r.exitCode, data: r.output };
+	}
+
+	/**
+	 * Io.binary: a file's content.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The content.
+	 */
+	function binary( path ) { return this.files[ arguments.path ]; }
+
+	/**
+	 * Io.size: a file's length.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The length, or -1 when it is missing.
+	 */
+	function size( path ) { return this.files.keyExists( arguments.path ) ? len( this.files[ arguments.path ] ) : -1; }
+
+	/**
+	 * Io.put: writes a file and records it as a call.
+	 *
+	 * @param path The file.
+	 * @param content The text.
+	 *
+	 * @return Nothing.
+	 */
+	function put( path, content ) { this.files[ arguments.path ] = arguments.content; variables.calls.append( "put " & arguments.path & " " & arguments.content ); }
+
+	/**
+	 * Io.exists: whether a file or folder is there.
+	 *
+	 * @param path The path.
+	 *
+	 * @return True when it is.
+	 */
+	function exists( path ) { return this.files.keyExists( arguments.path ) || this.dirs.keyExists( arguments.path ); }
+
+	/**
+	 * Io.read: a file's text.
+	 *
+	 * @param path The file.
+	 * @param fallback The text when it is missing.
+	 *
+	 * @return The text.
+	 */
+	function read( path, fallback = "" ) { return this.files.keyExists( arguments.path ) ? this.files[ arguments.path ] : arguments.fallback; }
+
+	/**
+	 * Io.save: writes a file.
+	 *
+	 * @param path The file.
+	 * @param content Text or binary.
+	 *
+	 * @return Nothing.
+	 */
+	function save( path, content ) { this.files[ arguments.path ] = isBinary( arguments.content ) ? charsetEncode( arguments.content, "utf-8" ) : arguments.content; }
+
+	/**
+	 * Io.remove: removes a file.
+	 *
+	 * @param path The file.
+	 *
+	 * @return Nothing.
+	 */
+	function remove( path ) { this.files.delete( arguments.path ); }
+
+	/**
+	 * Io.list: a folder's entries.
+	 *
+	 * @param dir The folder.
+	 *
+	 * @return The names set in this.dirs, or an empty array.
+	 */
+	function list( dir ) { return this.dirs.keyExists( arguments.dir ) ? this.dirs[ arguments.dir ] : []; }
+
+	/**
+	 * Io.env: an environment variable from this.envs.
+	 *
+	 * @param name The name.
+	 * @param fallback The value when unset or empty.
+	 *
+	 * @return The value.
+	 */
+	function env( name, fallback = "" ) { return this.envs.keyExists( arguments.name ) && len( this.envs[ arguments.name ] ) ? this.envs[ arguments.name ] : arguments.fallback; }
+
+	/**
+	 * Io.ticks: the virtual clock.
+	 *
+	 * @return Milliseconds.
+	 */
+	function ticks() { return variables.clock; }
+
+	/**
+	 * Io.pause: moves the clock on.
+	 *
+	 * @param ms Milliseconds.
+	 *
+	 * @return Nothing.
+	 */
+	function pause( ms ) { variables.clock += arguments.ms; }
+
+	/**
+	 * Io.stamp: a fixed time.
+	 *
+	 * @return 2026-12-22T10:00:00Z.
+	 */
+	function stamp() { return "2026-12-22T10:00:00Z"; }
+
+	/**
+	 * Moves the virtual clock on.
+	 *
+	 * @param ms Milliseconds.
+	 *
+	 * @return This fake.
+	 */
+	function advance( ms ) { variables.clock += arguments.ms; return this; }
+}

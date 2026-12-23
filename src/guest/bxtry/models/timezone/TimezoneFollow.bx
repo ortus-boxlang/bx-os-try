@@ -1,0 +1,48 @@
+/**
+ * Whether this machine follows the host's time zone, and setting the zone when it does. On by default; `bxos-try timezone follow off`
+ * writes "off" to /var/lib/bxos-try/timezone. Used by the timezone command and the timezone bridge.
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * Where the choice is kept.
+	 *
+	 * @return BXOS_TRY_STATE/timezone, or /var/lib/bxos-try/timezone.
+	 */
+	function stateFile() { return variables.io.env( "BXOS_TRY_STATE", "/var/lib/bxos-try" ) & "/timezone"; }
+
+	/**
+	 * Whether the host's zone is followed.
+	 *
+	 * @return True unless it was turned off.
+	 */
+	function isOn() { return trim( variables.io.read( stateFile() ) ) != "off"; }
+
+	/**
+	 * Turns following on or off.
+	 *
+	 * @param on True to follow.
+	 *
+	 * @return The new state, on or off.
+	 */
+	function set( on ) {
+		var word = arguments.on ? "on" : "off";
+		variables.io.save( stateFile(), word & chr( 10 ) );
+		return word;
+	}
+
+	/**
+	 * Sets the zone the host sent, when following is on.
+	 *
+	 * @param zone The zone, already checked (bxtry.util.Checks.isZone).
+	 *
+	 * @return set, same (already that zone), off (following is off) or invalid (not an installed zone, or timedatectl failed).
+	 */
+	function apply( zone ) {
+		if ( !new bxtry.util.Checks().isZone( arguments.zone ) ) return "invalid";
+		if ( !isOn() ) return "off";
+		if ( !variables.io.exists( "/usr/share/zoneinfo/" & arguments.zone ) ) return "invalid";
+		if ( output( [ "timedatectl", "show", "--property=Timezone", "--value" ] ) == arguments.zone ) return "same";
+		return variables.io.exec( [ "timedatectl", "set-timezone", arguments.zone ], 20 ).exitCode == 0 ? "set" : "invalid";
+	}
+}

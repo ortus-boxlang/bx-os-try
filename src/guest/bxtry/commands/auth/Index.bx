@@ -1,0 +1,14 @@
+/**
+ * `bxos-try auth`: The same as `bxos-try auth status`.
+ */
+class extends="bxtry.commands.auth.Status" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Tells whether sudo is approved on the host.", mutates: false, examples: [ "bxos-try auth" ] };
+	}
+}

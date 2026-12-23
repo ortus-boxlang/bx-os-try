@@ -1,0 +1,41 @@
+/**
+ * A bridge whose messages carry raw bytes after the line (clipboard images and files, camera frames). payloads() says which message
+ * types may carry bytes and how many; acceptPayload() can look closer (the camera wants an exact frame size). Anything else with
+ * `bytes` closes the port, because the stream cannot be read past a payload it refused.
+ *
+ *     class extends="bxtry.core.PayloadBridge" {
+ *         function name() { return "clipboard"; }
+ *         function payloads() { return { "image": 33554432, "file": 33554432 }; }
+ *     }
+ */
+abstract class extends="bxtry.core.BaseBridge" {
+
+	/**
+	 * The message types that may carry bytes.
+	 *
+	 * @return A struct: message type to the most bytes allowed.
+	 */
+	abstract function payloads();
+
+	/**
+	 * A closer look at one message before its bytes are read.
+	 *
+	 * @param m The message (its type is in payloads()).
+	 *
+	 * @return True to take the bytes.
+	 */
+	function acceptPayload( m ) { return true; }
+
+	/**
+	 * The largest payload allowed for a message.
+	 *
+	 * @param m The message.
+	 *
+	 * @return Bytes, or 0 to refuse it.
+	 */
+	function limit( m ) {
+		var rules = payloads();
+		if ( !rules.keyExists( arguments.m.type ) || !acceptPayload( arguments.m ) ) return 0;
+		return rules[ arguments.m.type ];
+	}
+}

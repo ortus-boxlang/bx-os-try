@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: mount the shared folder at /mnt/host
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionVirtualization=vm
+After=bxos-try-host.service
+Requires=bxos-try-host.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/bxos-try/shared-folder
+
+[Install]
+WantedBy=multi-user.target

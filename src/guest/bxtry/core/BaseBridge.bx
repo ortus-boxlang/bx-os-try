@@ -1,0 +1,357 @@
+/**
+ * The base of every bridge: one virtio-serial port to the Try BxOS app (/dev/virtio-ports/io.bxos.try.NAME) and the loop that serves it.
+ * The loop reconnects while the host is away, waits on the port, on registered line sources (watch), on extra descriptors (sources) and
+ * on an optional local socket for commands, and calls the hooks below. A bridge names itself in name() and overrides only the hooks it needs.
+ * The families in bxtry.core (ReportBridge, ApplyBridge, PayloadBridge, LocalBridge) cover the common shapes.
+ *
+ *     class extends="bxtry.core.BaseBridge" {
+ *         function name() { return "echo"; }
+ *         function onMessage( m, payload ) { send( "echo", { text: m.text ?: "" } ); }
+ *     }
+ */
+abstract class {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "" for the virtio port of name(); unix:SOCKET connects to a socket (tests, development).
+	 * @param pkg This package's version, for the hello.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		variables.io = arguments.io;
+		variables.portPath = len( arguments.path ) ? arguments.path : "/dev/virtio-ports/io.bxos.try." & name();
+		variables.port = new bxtry.util.Port( arguments.io, name(), variables.portPath, arguments.pkg );
+		variables.wire = new bxtry.util.Wire();
+		variables.checks = new bxtry.util.Checks();
+		variables.running = true;
+		variables.ready = false;
+		variables.localFd = -1;
+		variables.clients = [];
+		variables.watched = {};
+		return this;
+	}
+
+	/**
+	 * The port name: the bridge's part of io.bxos.try.NAME.
+	 *
+	 * @return For example clipboard.
+	 */
+	abstract function name();
+
+	/**
+	 * The port.
+	 *
+	 * @return The bxtry.util.Port.
+	 */
+	function port() { return variables.port; }
+
+	/**
+	 * Runs the loop.
+	 *
+	 * @param turns Stop after this many turns (tests); 0 runs until stop().
+	 *
+	 * @return Nothing.
+	 */
+	function run( turns = 0 ) {
+		var n = 0;
+		var last = variables.io.ticks();
+		openLocal();
+		while ( variables.running ) {
+			if ( !variables.port.isOpen() ) {
+				if ( isUnix() || variables.io.exists( variables.portPath ) ) variables.port.connect();
+				if ( !variables.port.isOpen() ) variables.io.pause( 1000 );
+			}
+			var fds = waitList();
+			var got = fds.len() ? variables.io.wait( fds, tickMs() ) : [];
+			for ( var fd in got ) dispatch( fd );
+			if ( variables.io.ticks() - last >= tickMs() ) {
+				last = variables.io.ticks();
+				tick();
+			}
+			n++;
+			if ( arguments.turns > 0 && n >= arguments.turns ) break;
+		}
+	}
+
+	/**
+	 * Ends the loop after the current turn.
+	 *
+	 * @return Nothing.
+	 */
+	function stop() { variables.running = false; }
+
+	/**
+	 * Every descriptor the loop waits on this turn.
+	 *
+	 * @return Descriptors: the port, watched sources, sources(), the local socket and its clients.
+	 */
+	function waitList() {
+		var fds = [];
+		if ( variables.port.isOpen() ) fds.append( variables.port.fd() );
+		for ( var key in variables.watched ) if ( variables.watched[ key ].isOpen() ) fds.append( variables.watched[ key ].fd() );
+		for ( var s in sources() ) fds.append( s );
+		if ( variables.localFd >= 0 ) fds.append( variables.localFd );
+		for ( var c in variables.clients ) fds.append( c );
+		return fds;
+	}
+
+	/**
+	 * Handles one ready descriptor.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function dispatch( fd ) {
+		if ( variables.port.isOpen() && arguments.fd == variables.port.fd() ) return pumpPort();
+		if ( arguments.fd == variables.localFd ) {
+			var c = variables.io.accept( variables.localFd );
+			if ( !isNull( c ) ) variables.clients.append( c );
+			return;
+		}
+		if ( arrayFind( variables.clients, arguments.fd ) ) return answer( arguments.fd );
+		for ( var key in variables.watched ) {
+			var source = variables.watched[ key ];
+			if ( source.isOpen() && source.fd() == arguments.fd ) {
+				var r = source.read();
+				if ( r.lines.len() ) onLines( key, r.lines );
+				if ( r.ended ) onEnded( key );
+				return;
+			}
+		}
+		onSource( arguments.fd );
+	}
+
+	/**
+	 * Reads the port: the host's hello makes the bridge ready, other messages go to onMessage, the end goes to onClosed.
+	 *
+	 * @return Nothing.
+	 */
+	function pumpPort() {
+		var r = variables.port.pump( this );
+		for ( var m in r.messages ) {
+			if ( m.message.type == "hello" ) {
+				if ( variables.port.version() > 0 && !variables.ready ) {
+					variables.ready = true;
+					onReady();
+				}
+				continue;
+			}
+			onMessage( m.message, m.payload );
+		}
+		if ( r.closed ) {
+			variables.ready = false;
+			onClosed();
+		}
+	}
+
+	/**
+	 * Sends a message to the host.
+	 *
+	 * @param type The message type.
+	 * @param data The fields.
+	 * @param payload Raw bytes that follow the line, or "".
+	 *
+	 * @return True when sent (false before the host's hello, or when the port is gone).
+	 */
+	function send( type, data = {}, payload = "" ) { return variables.port.send( arguments.type, arguments.data, arguments.payload ); }
+
+	/**
+	 * Whether the host said hello on this connection.
+	 *
+	 * @return True when ready.
+	 */
+	function isReady() { return variables.ready; }
+
+	/**
+	 * Whether the port is a unix socket (tests, development) rather than a virtio port.
+	 *
+	 * @return True for unix:SOCKET.
+	 */
+	function isUnix() { return left( variables.portPath, 5 ) == "unix:"; }
+
+	/**
+	 * Registers a line source; the loop waits on it while it is open and calls onLines( key, lines ).
+	 *
+	 * @param key A name for the source.
+	 * @param source A bxtry.sources.BaseSource.
+	 *
+	 * @return The source.
+	 */
+	function watch( key, source ) {
+		variables.watched[ arguments.key ] = arguments.source;
+		return arguments.source;
+	}
+
+	/**
+	 * A registered line source.
+	 *
+	 * @param key Its name.
+	 *
+	 * @return The bxtry.sources.BaseSource.
+	 */
+	function source( key ) { return variables.watched[ arguments.key ]; }
+
+	/**
+	 * Opens the local socket when the bridge has one.
+	 *
+	 * @return Nothing.
+	 */
+	function openLocal() {
+		var p = localPath();
+		if ( !len( p ) || variables.localFd >= 0 ) return;
+		try {
+			variables.localFd = variables.io.listen( p, 384 );
+		} catch ( any e ) {
+			variables.localFd = -1;
+		}
+	}
+
+	/**
+	 * Answers one local client: reads one JSON request line, writes one JSON reply line from local( request ), and closes it.
+	 *
+	 * @param fd The client.
+	 *
+	 * @return Nothing.
+	 */
+	function answer( fd ) {
+		var n = variables.io.fill( arguments.fd );
+		var l = "";
+		try {
+			l = variables.io.line( arguments.fd );
+		} catch ( any e ) {
+			l = "";
+		}
+		if ( n != 0 && isNull( l ) ) return;
+		var reply = { "ok": false, "error": "bad request" };
+		if ( !isNull( l ) && isJSON( l ) ) {
+			var req = jsonDeserialize( l );
+			if ( isStruct( req ) ) reply = local( req );
+		}
+		try {
+			variables.io.write( arguments.fd, jsonSerialize( reply ) & chr( 10 ) );
+		} catch ( any e ) {
+			// the client went away: nothing to tell it
+		}
+		variables.io.close( arguments.fd );
+		var i = arrayFind( variables.clients, arguments.fd );
+		if ( i ) variables.clients.deleteAt( i );
+	}
+
+	/**
+	 * The bridges' folder for local sockets and files.
+	 *
+	 * @return $XDG_RUNTIME_DIR/bxos-try.
+	 */
+	function runtimeDir() { return variables.io.env( "XDG_RUNTIME_DIR", "/run/user/1000" ) & "/bxos-try"; }
+
+	/**
+	 * The local socket for commands. Override to have one (LocalBridge does).
+	 *
+	 * @return The socket path, or "" for none.
+	 */
+	function localPath() { return ""; }
+
+	/**
+	 * Hook: the host said hello.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() {}
+
+	/**
+	 * Hook: a message from the host (hello excluded).
+	 *
+	 * @param m The message.
+	 * @param payload Its bytes, or "" (none, or moved by sink()).
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) {}
+
+	/**
+	 * Hook: the port closed (the host went away or broke the framing).
+	 *
+	 * @return Nothing.
+	 */
+	function onClosed() {}
+
+	/**
+	 * Hook: lines from a watched source.
+	 *
+	 * @param key The source's name.
+	 * @param lines The lines.
+	 *
+	 * @return Nothing.
+	 */
+	function onLines( key, lines ) {}
+
+	/**
+	 * Hook: a watched source ended (it is closed now).
+	 *
+	 * @param key The source's name.
+	 *
+	 * @return Nothing.
+	 */
+	function onEnded( key ) {}
+
+	/**
+	 * Hook: extra descriptors to wait on that are not line sources (the camera).
+	 *
+	 * @return Descriptors.
+	 */
+	function sources() { return []; }
+
+	/**
+	 * Hook: one of sources() is ready.
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return Nothing.
+	 */
+	function onSource( fd ) {}
+
+	/**
+	 * Hook: runs every tickMs().
+	 *
+	 * @return Nothing.
+	 */
+	function tick() {}
+
+	/**
+	 * How often tick() runs.
+	 *
+	 * @return Milliseconds.
+	 */
+	function tickMs() { return 1000; }
+
+	/**
+	 * Hook: the largest payload allowed for a message with `bytes` (PayloadBridge implements it).
+	 *
+	 * @param m The message.
+	 *
+	 * @return Bytes; 0 refuses it, which closes the port.
+	 */
+	function limit( m ) { return 0; }
+
+	/**
+	 * Hook: a descriptor to move a payload to without reading it.
+	 *
+	 * @param m The message.
+	 *
+	 * @return The descriptor, or 0 to read the payload.
+	 */
+	function sink( m ) { return 0; }
+
+	/**
+	 * Hook: answers a local request (LocalBridge implements it).
+	 *
+	 * @param req The request.
+	 *
+	 * @return The reply.
+	 */
+	function local( req ) { return { "ok": false, "error": "this bridge takes no requests" }; }
+}

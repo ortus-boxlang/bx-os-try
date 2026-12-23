@@ -1,0 +1,12 @@
+/**
+ * This package's version, written into the program at build time (tools/build-guest.sh replaces the marker with VERSION).
+ */
+class {
+
+	/**
+	 * The version.
+	 *
+	 * @return For example 1.0.0-1; the marker itself when run from source.
+	 */
+	function current() { return "@@VERSION@@"; }
+}

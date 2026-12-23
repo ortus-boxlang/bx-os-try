@@ -1,0 +1,52 @@
+/**
+ * Finds the command class for the words typed and runs it, as in bxos (bxos.core.CommandRouter). Reads the generated
+ * bxtry.CommandIndex (descriptions) and bxtry.CommandFactory (classes); the longest matching path wins ("auth status" before "auth").
+ */
+class {
+
+	/**
+	 * Finds the longest command path at the start of the words.
+	 *
+	 * @param words The words typed after bxos-try.
+	 *
+	 * @return { path, used, description }; path is "" when nothing matches.
+	 */
+	static function resolve( words ) { return bxtry.core.CommandSchema::find( bxtry.CommandIndex::all(), arguments.words ); }
+
+	/**
+	 * The flags a command does not declare (json is allowed everywhere).
+	 *
+	 * @param description The command's description.
+	 * @param options The options typed.
+	 *
+	 * @return The unknown flag names, in the order typed.
+	 */
+	static function unknownFlags( description, options ) {
+		var known = [ "json" ];
+		for ( var flag in arguments.description.flags ?: [] ) known.append( flag.name );
+		var bad = [];
+		for ( var name in structKeyArray( arguments.options ) ) if ( !arrayFind( known, name ) ) bad.append( name );
+		return bad;
+	}
+
+	/**
+	 * Runs the command the words name.
+	 *
+	 * @param words The words typed after bxos-try.
+	 * @param options The options typed.
+	 * @param cli The bxtry.util.Cli of this run.
+	 * @param io The bxtry.util.Io for the command, or "".
+	 *
+	 * @return The exit code, or -1 when no command matches.
+	 */
+	static function dispatch( words, options, cli, io = "" ) {
+		var found = resolve( arguments.words );
+		if ( found.path == "" ) return -1;
+		var command = bxtry.CommandFactory::make( found.path, arguments.cli, arguments.io );
+		var bad = unknownFlags( found.description, arguments.options );
+		var asJson = structKeyExists( arguments.options, "json" );
+		if ( bad.len() ) return arguments.cli.scoped( found.path ).usage( "unknown option --" & bad[ 1 ] & ". " & command.usageLine(), asJson );
+		var input = new bxtry.core.CommandInput( arguments.words.slice( found.used + 1 ), arguments.options, found.description.arguments ?: [] );
+		return command.execute( input );
+	}
+}

@@ -1,0 +1,82 @@
+/**
+ * Installs a newer bxos-try at boot: the Try BxOS app carries the current package in its 9p folder (tag bxostry.packages) and names it in
+ * the host settings (package=). The result is kept in /var/lib/bxos-try/install.json for the status report:
+ * none (no package named), failed (a bad name, or pacman failed), missing (not in the folder), kept (not newer) or ok.
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * Where the app's packages are mounted.
+	 *
+	 * @return BXOS_TRY_PACKAGES, or /run/bxos-try/packages.
+	 */
+	function mountDir() { return variables.io.env( "BXOS_TRY_PACKAGES", "/run/bxos-try/packages" ); }
+
+	/**
+	 * Where the result is kept.
+	 *
+	 * @return BXOS_TRY_INSTALL_FILE, or /var/lib/bxos-try/install.json.
+	 */
+	function resultFile() { return variables.io.env( "BXOS_TRY_INSTALL_FILE", "/var/lib/bxos-try/install.json" ); }
+
+	/**
+	 * The pkgver-pkgrel in a package file name.
+	 *
+	 * @param file For example bxos-try-1.0.0-2-x86_64.pkg.tar.zst.
+	 *
+	 * @return For example 1.0.0-2, or "" when it is not a bxos-try package name.
+	 */
+	function versionOf( file ) {
+		if ( !new bxtry.util.Checks().matches( "package", arguments.file ) ) return "";
+		var rest = mid( replace( arguments.file, ".pkg.tar.zst", "" ), 10, len( arguments.file ) );
+		return left( rest, len( rest ) - len( listLast( rest, "-" ) ) - 1 );
+	}
+
+	/**
+	 * The installed bxos-try.
+	 *
+	 * @return Its version, or "".
+	 */
+	function installed() { return packageVersion( "bxos-try" ); }
+
+	/**
+	 * Installs the package the settings name when it is newer.
+	 *
+	 * @param settings The host settings (models.host.HostSettings).
+	 *
+	 * @return { result, from, to, file, at, error? }, also saved to resultFile().
+	 */
+	function run( settings ) {
+		var r = { "result": "none", "from": installed(), "to": "", "file": "", "at": variables.io.stamp() };
+		var name = arguments.settings.package ?: "";
+		if ( !len( name ) ) return saveJson( resultFile(), r );
+		var v = versionOf( name );
+		if ( !len( v ) ) {
+			r.result = "failed";
+			r[ "error" ] = "the package name is not a bxos-try package";
+			return saveJson( resultFile(), r );
+		}
+		r.to = v;
+		var dir = mountDir();
+		if ( !variables.io.exists( dir & "/" & name ) ) {
+			variables.io.exec( [ "mkdir", "-p", dir ], 10 );
+			variables.io.exec( [ "mount", "-t", "9p", "-o", "trans=virtio,version=9p2000.L,ro,nosuid,nodev,noexec", "bxostry.packages", dir ], 20 );
+		}
+		r.file = dir & "/" & name;
+		if ( !variables.io.exists( r.file ) ) {
+			r.result = "missing";
+			return saveJson( resultFile(), r );
+		}
+		if ( len( r.from ) ) {
+			var c = output( [ "vercmp", v, r.from ] );
+			if ( !isNumeric( c ) || val( c ) <= 0 ) {
+				r.result = "kept";
+				return saveJson( resultFile(), r );
+			}
+		}
+		var p = variables.io.exec( [ "pacman", "-U", "--noconfirm", "--needed", r.file ], 600 );
+		r.result = p.exitCode == 0 ? "ok" : "failed";
+		if ( p.exitCode != 0 ) r[ "error" ] = right( trim( p.output ), 400 );
+		return saveJson( resultFile(), r );
+	}
+}

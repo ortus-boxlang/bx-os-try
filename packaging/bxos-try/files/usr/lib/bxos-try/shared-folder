@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# bxos-try-shared-folder.service: mounts the folder the app shares (virtio-9p, tag bxostry.share) at /mnt/host, when host.json names
+# one. Each user's ~/NAME link is made by bxos-try-folder-link.service. bx-os/docs/try/guest-package.md
+set -euo pipefail
+BXOS_TRY="${BXOS_TRY:-/usr/bin/bxos-try}"
+MNT="${BXOS_TRY_SHARE:-/mnt/host}"
+name="$("$BXOS_TRY" host get shared_folder || true)"
+[[ -n "$name" ]] || { echo "shared-folder: the app shares no folder this boot"; exit 0; }
+if mountpoint -q "$MNT"; then echo "shared-folder: $MNT is already mounted"; exit 0; fi
+mkdir -p "$MNT"
+# 9p maps the host's files to the guest user (uid 1000) with QEMU's mapped-xattr or none model; nodev,nosuid keep host files plain data
+mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144,cache=mmap,nodev,nosuid bxostry.share "$MNT"
+echo "shared-folder: $name at $MNT"

@@ -1,0 +1,39 @@
+/**
+ * Every bridge by its port name. MatchBox cannot create a class from a name held in a variable, so each bridge is named here once; the
+ * `bridge` command and its help read the names from names().
+ */
+class {
+
+	/**
+	 * The port names, in the order help lists them.
+	 *
+	 * @return Names.
+	 */
+	static function names() { return [ "status", "clipboard", "display", "timezone", "keyboard", "battery", "awake", "audio-devices", "camera", "open" ]; }
+
+	/**
+	 * Makes a bridge.
+	 *
+	 * @param name A name from names().
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge (a bxtry.core.BaseBridge). Throws BxTry.Usage for an unknown name.
+	 */
+	static function make( name, io, path = "", pkg = "" ) {
+		switch ( arguments.name ) {
+			case "status": return new bxtry.bridges.Status( arguments.io, arguments.path, arguments.pkg );
+			case "clipboard": return new bxtry.bridges.Clipboard( arguments.io, arguments.path, arguments.pkg );
+			case "display": return new bxtry.bridges.Display( arguments.io, arguments.path, arguments.pkg );
+			case "timezone": return new bxtry.bridges.Timezone( arguments.io, arguments.path, arguments.pkg );
+			case "keyboard": return new bxtry.bridges.Keyboard( arguments.io, arguments.path, arguments.pkg );
+			case "battery": return new bxtry.bridges.Battery( arguments.io, arguments.path, arguments.pkg );
+			case "awake": return new bxtry.bridges.Awake( arguments.io, arguments.path, arguments.pkg );
+			case "audio-devices": return new bxtry.bridges.AudioDevices( arguments.io, arguments.path, arguments.pkg );
+			case "camera": return new bxtry.bridges.Camera( arguments.io, arguments.path, arguments.pkg );
+			case "open": return new bxtry.bridges.Open( arguments.io, arguments.path, arguments.pkg );
+		}
+		throw( type = "BxTry.Usage", message = "no bridge " & arguments.name & " (one of " & names().toList( ", " ) & ")" );
+	}
+}

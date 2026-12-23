@@ -1,0 +1,157 @@
+/**
+ * The bxos-try message format (bx-os/docs/try/guest-package.md, Messages): one JSON object per line, UTF-8, at most 1 MiB, each with `v` and
+ * `type`. A message may carry `bytes`: that many raw bytes follow its line (clipboard images and files, camera frames).
+ * The first message each side sends is `hello`; both then use the highest version they both list.
+ */
+class {
+
+	/**
+	 * The longest line either side may send.
+	 *
+	 * @return 1 MiB, in bytes.
+	 */
+	function maxLine() { return 1048576; }
+
+	/**
+	 * The protocol versions this package speaks, by port.
+	 *
+	 * @return A struct: port name to an array of versions.
+	 */
+	function protocols() {
+		return {
+			"status": [ 1 ],
+			"clipboard": [ 1 ],
+			"display": [ 1 ],
+			"timezone": [ 1 ],
+			"keyboard": [ 1 ],
+			"battery": [ 1 ],
+			"awake": [ 1 ],
+			"audio-devices": [ 1 ],
+			"camera": [ 1 ],
+			"auth": [ 1 ],
+			"open": [ 1 ]
+		};
+	}
+
+	/**
+	 * One message as its line (with the newline).
+	 *
+	 * @param v The port's protocol version.
+	 * @param type The message type.
+	 * @param data More fields.
+	 *
+	 * @return The JSON line.
+	 */
+	function encode( v, type, data = {} ) {
+		var m = { "v": arguments.v, "type": arguments.type };
+		for ( var k in arguments.data ) m[ k ] = arguments.data[ k ];
+		var line = jsonSerialize( m );
+		if ( len( line ) >= maxLine() ) throw( type = "bxtry.wire", message = "a " & arguments.type & " message is longer than 1 MiB" );
+		return line & chr( 10 );
+	}
+
+	/**
+	 * Reads one line into a message.
+	 *
+	 * @param line The line, without its newline.
+	 *
+	 * @return { ok, message, error }: ok is false for a line that is not a JSON object with a whole-number v and a text type.
+	 */
+	function decode( line ) {
+		if ( len( arguments.line ) >= maxLine() ) return { ok: false, message: {}, error: "longer than 1 MiB" };
+		if ( !isJSON( arguments.line ) ) return { ok: false, message: {}, error: "not JSON" };
+		var m = jsonDeserialize( arguments.line );
+		if ( !isStruct( m ) ) return { ok: false, message: {}, error: "not an object" };
+		if ( !m.keyExists( "v" ) || !isNumeric( m.v ) || m.v < 1 || int( m.v ) != m.v ) return { ok: false, message: {}, error: "no version" };
+		if ( !m.keyExists( "type" ) || !isSimpleValue( m.type ) || !reFind( "^[a-z][a-z0-9_-]{0,31}$", m.type ) ) return { ok: false, message: {}, error: "no type" };
+		return { ok: true, message: m, error: "" };
+	}
+
+	/**
+	 * The guest's hello for a port.
+	 *
+	 * @param port The port name.
+	 * @param pkg The package version, for example 1.0.0-1.
+	 *
+	 * @return The hello line.
+	 */
+	function hello( port, pkg ) {
+		var all = protocols();
+		var mine = {};
+		mine[ arguments.port ] = all.keyExists( arguments.port ) ? all[ arguments.port ] : [];
+		return encode( 1, "hello", { "side": "guest", "package": arguments.pkg, "protocols": mine } );
+	}
+
+	/**
+	 * The version both sides speak on a port.
+	 *
+	 * @param port The port name.
+	 * @param theirs The other side's hello message.
+	 *
+	 * @return The highest common version, or 0 when there is none (the port stays closed).
+	 */
+	function agree( port, theirs ) {
+		var all = protocols();
+		if ( !all.keyExists( arguments.port ) ) return 0;
+		if ( !arguments.theirs.keyExists( "protocols" ) || !isStruct( arguments.theirs.protocols ) ) return 0;
+		var list = arguments.theirs.protocols.keyExists( arguments.port ) ? arguments.theirs.protocols[ arguments.port ] : [];
+		if ( !isArray( list ) ) return 0;
+		var best = 0;
+		for ( var v in all[ arguments.port ] ) {
+			for ( var t in list ) if ( isNumeric( t ) && t == v && v > best ) best = v;
+		}
+		return best;
+	}
+
+	/**
+	 * A text field of a message, checked.
+	 *
+	 * @param m The message.
+	 * @param key The field.
+	 * @param max The longest allowed, in characters.
+	 * @param pattern A regular expression the whole value must match, or "".
+	 *
+	 * @return The value, or null when it is missing, not text, too long or does not match.
+	 */
+	function text( m, key, max = 4096, pattern = "" ) {
+		if ( !arguments.m.keyExists( arguments.key ) ) return null;
+		var v = arguments.m[ arguments.key ];
+		if ( !isSimpleValue( v ) ) return null;
+		v = toString( v );
+		if ( len( v ) > arguments.max ) return null;
+		if ( len( arguments.pattern ) && !reFind( "^(" & arguments.pattern & ")$", v ) ) return null;
+		return v;
+	}
+
+	/**
+	 * A whole-number field of a message, checked.
+	 *
+	 * @param m The message.
+	 * @param key The field.
+	 * @param lo The smallest allowed.
+	 * @param hi The largest allowed.
+	 *
+	 * @return The number, or null when it is missing, not a whole number or out of range.
+	 */
+	function whole( m, key, lo, hi ) {
+		if ( !arguments.m.keyExists( arguments.key ) ) return null;
+		var v = arguments.m[ arguments.key ];
+		if ( !isSimpleValue( v ) || !isNumeric( v ) || int( v ) != v || v < arguments.lo || v > arguments.hi ) return null;
+		return int( v );
+	}
+
+	/**
+	 * A true/false field of a message.
+	 *
+	 * @param m The message.
+	 * @param key The field.
+	 *
+	 * @return true or false, or null when it is missing or not a JSON boolean.
+	 */
+	function flag( m, key ) {
+		if ( !arguments.m.keyExists( arguments.key ) ) return null;
+		var v = arguments.m[ arguments.key ];
+		if ( !isSimpleValue( v ) || isNumeric( v ) || !isBoolean( v ) ) return null;
+		return v ? true : false;
+	}
+}

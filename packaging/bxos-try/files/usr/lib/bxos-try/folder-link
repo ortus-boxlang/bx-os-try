@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# bxos-try-folder-link.service (user): links ~/NAME to the shared folder at /mnt/host, NAME being the folder's name on the host. An
+# existing file or folder with that name is left alone; a link this script made earlier is updated. bx-os/docs/try/guest-package.md
+set -euo pipefail
+BXOS_TRY="${BXOS_TRY:-/usr/bin/bxos-try}"
+MNT="${BXOS_TRY_SHARE:-/mnt/host}"
+name="$("$BXOS_TRY" host get shared_folder || true)"
+[[ -n "$name" ]] || { echo "folder-link: no shared folder this boot"; exit 0; }
+case "$name" in */* | . | .. | .*) echo "folder-link: refusing the name $name" >&2; exit 1 ;; esac
+link="$HOME/$name"
+if [[ -L "$link" ]]; then
+	[[ "$(readlink "$link")" == "$MNT" ]] && { echo "folder-link: $link is already there"; exit 0; }
+	echo "folder-link: $link points elsewhere; left alone"; exit 0
+fi
+[[ -e "$link" ]] && { echo "folder-link: $link exists; left alone"; exit 0; }
+ln -s "$MNT" "$link"
+echo "folder-link: $link -> $MNT"

@@ -1,0 +1,69 @@
+/**
+ * Something a bridge waits on besides its port that sends text lines: a child process's output, an event socket. A bridge registers one
+ * with watch( key, source ); BaseBridge adds its descriptor to the wait and hands each batch of lines to the bridge's onLines( key, lines ).
+ * Subclasses implement open() and may override close().
+ */
+abstract class {
+
+	/**
+	 * Creates the source, closed.
+	 *
+	 * @param io The bxtry.util.Io.
+	 *
+	 * @return The source.
+	 */
+	function init( io ) {
+		variables.io = arguments.io;
+		variables.fd = -1;
+		return this;
+	}
+
+	/**
+	 * Opens the source when it is closed.
+	 *
+	 * @return True when it is open afterwards.
+	 */
+	abstract function open();
+
+	/**
+	 * The descriptor to wait on.
+	 *
+	 * @return The descriptor, or -1 when closed.
+	 */
+	function fd() { return variables.fd; }
+
+	/**
+	 * Whether the source is open.
+	 *
+	 * @return True when open.
+	 */
+	function isOpen() { return variables.fd >= 0; }
+
+	/**
+	 * Closes the source.
+	 *
+	 * @return Nothing.
+	 */
+	function close() {
+		if ( variables.fd >= 0 ) variables.io.close( variables.fd );
+		variables.fd = -1;
+	}
+
+	/**
+	 * Reads what is waiting: every whole line, and closes the source at its end.
+	 *
+	 * @return { lines, ended }: ended is true when the other side closed (the source is closed now).
+	 */
+	function read() {
+		var out = [];
+		if ( variables.fd < 0 ) return { lines: out, ended: true };
+		var n = variables.io.fill( variables.fd );
+		while ( true ) {
+			var l = variables.io.line( variables.fd );
+			if ( isNull( l ) ) break;
+			out.append( l );
+		}
+		if ( n == 0 ) close();
+		return { lines: out, ended: n == 0 };
+	}
+}

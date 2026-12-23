@@ -1,0 +1,84 @@
+/**
+ * The battery bridge (system): shows the host's battery in this machine's panel. It writes the host's state into the kernel's own
+ * test_power module (/sys/module/test_power/parameters), loading it only once the host reports a battery.
+ */
+class extends="bxtry.core.ApplyBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.loaded = false;
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return battery.
+	 */
+	function name() { return "battery"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return battery.
+	 */
+	function accepts() { return "battery"; }
+
+	/**
+	 * The module's parameters folder.
+	 *
+	 * @return BXOS_TRY_POWER_PARAMS, or /sys/module/test_power/parameters.
+	 */
+	function params() { return variables.io.env( "BXOS_TRY_POWER_PARAMS", "/sys/module/test_power/parameters" ); }
+
+	/**
+	 * Takes the battery state out of a message.
+	 *
+	 * @param m The message.
+	 *
+	 * @return { present, percent, charging, ac }, or null without a present flag.
+	 */
+	function read( m ) {
+		var present = variables.wire.flag( arguments.m, "present" );
+		if ( isNull( present ) ) return null;
+		return {
+			"present": present,
+			"percent": variables.wire.whole( arguments.m, "percent", 0, 100 ) ?: 0,
+			"charging": variables.wire.flag( arguments.m, "charging" ) ?: false,
+			"ac": variables.wire.flag( arguments.m, "ac" ) ?: true
+		};
+	}
+
+	/**
+	 * Writes the state into test_power.
+	 *
+	 * @param value { present, percent, charging, ac }.
+	 *
+	 * @return The battery status written (charging, discharging, full or not-charging), or none while the host has no battery.
+	 */
+	function apply( value ) {
+		var v = arguments.value;
+		if ( !v.present && !variables.loaded ) return "none";
+		if ( !variables.loaded ) {
+			if ( variables.io.exec( [ "modprobe", "test_power" ], 20 ).exitCode != 0 ) return "none";
+			variables.loaded = true;
+		}
+		var status = v.charging ? "charging" : ( v.ac ? ( v.percent >= 100 ? "full" : "not-charging" ) : "discharging" );
+		var p = params();
+		variables.io.put( p & "/ac_online", v.ac ? "on" : "off" );
+		variables.io.put( p & "/usb_online", "off" );
+		variables.io.put( p & "/battery_present", v.present ? "true" : "false" );
+		variables.io.put( p & "/battery_capacity", toString( v.percent ) );
+		variables.io.put( p & "/battery_status", status );
+		return status;
+	}
+}

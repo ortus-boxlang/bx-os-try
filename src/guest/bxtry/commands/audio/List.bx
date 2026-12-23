@@ -1,0 +1,14 @@
+/**
+ * `bxos-try audio list`: The same as `bxos-try audio`.
+ */
+class extends="bxtry.commands.audio.Index" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Lists the host's sound devices.", mutates: false, examples: [ "bxos-try audio list" ] };
+	}
+}

@@ -1,0 +1,232 @@
+// bxos-try bridges against a fake host: clipboard, display, timezone, keyboard, battery, awake, audio devices, open and camera.
+// Run: cd src/guest && matchbox ../../tests/guest/bridges_test.bxs
+testkit = new lib.Check( "bxos-try bridges" );
+checks = new bxtry.util.Checks();
+nl = chr( 10 );
+
+/**
+ * Starts a bridge on a fake port and does the hello.
+ *
+ * @param b The bridge.
+ * @param io The fake Io.
+ * @param name The port name the host agrees on.
+ *
+ * @return The port's descriptor.
+ */
+function connect( b, io, name ) {
+	b.run( 1 );
+	var fd = b.port().fd();
+	io.push( fd, '{"v":1,"type":"hello","side":"host","protocols":{"' & name & '":[1]}}' & nl );
+	b.run( 1 );
+	return fd;
+}
+
+// ---- clipboard ----
+io = new lib.FakeIo();
+io.envs[ "HOME" ] = "/home/sam";
+cb = new bxtry.bridges.Clipboard( io, "unix:/clip" );
+fd = connect( cb, io, "clipboard" );
+testkit.check( "clipboard: the watcher starts after hello", io.ran( "spawn wl-paste --watch" ) );
+watcher = cb.source( "clipboard" ).fd();
+io.answer( "wl-paste --list-types", 0, "text/plain;charset=utf-8" & nl & "TEXT" & nl );
+io.answer( "wl-paste --no-newline --type text/plain;charset=utf-8", 0, "hello from the guest" );
+io.push( watcher, "changed" & nl );
+cb.run( 1 );
+testkit.check( "clipboard: a guest copy is sent as text", io.messages( fd ).last().type == "text" && io.messages( fd ).last().text == "hello from the guest" );
+io.push( fd, '{"v":1,"type":"text","text":"from the host"}' & nl );
+cb.run( 1 );
+testkit.check( "clipboard: host text goes to wl-copy", io.fed().last().argv contains "wl-copy" && io.fed().last().input == "from the host" );
+count = io.messages( fd ).len();
+io.answer( "wl-paste --no-newline --type text/plain;charset=utf-8", 0, "from the host" );
+io.push( watcher, "changed" & nl );
+cb.run( 1 );
+testkit.check( "clipboard: what the host put there is not sent back", io.messages( fd ).len() == count );
+io.answer( "wl-paste --list-types", 0, "image/png" & nl );
+io.answer( "wl-paste --type image/png", 0, "PNGBYTES" );
+io.push( watcher, "changed" & nl );
+cb.run( 1 );
+testkit.check( "clipboard: a guest image is sent with its bytes", io.messages( fd ).last().type == "image" && io.messages( fd ).last().bytes == 8 && right( io.raw( fd ), 8 ) == "PNGBYTES" );
+io.push( fd, '{"v":1,"type":"image","mime":"image/png","bytes":4}' & nl & "IMG!" );
+cb.run( 1 );
+testkit.check( "clipboard: a host image goes to wl-copy as PNG", io.fed().last().argv contains "image/png" && io.fed().last().input == "IMG!" );
+io.push( fd, '{"v":1,"type":"image","mime":"image/gif","bytes":3}' & nl & "GIF" );
+before = io.fed().len();
+cb.run( 1 );
+testkit.check( "clipboard: other image types are refused", io.fed().len() == before );
+io.push( fd, '{"v":1,"type":"file","name":"../../.bashrc","index":0,"count":2,"bytes":2}' & nl & "aa" & '{"v":1,"type":"file","name":"My Notes.txt","index":1,"count":2,"bytes":2}' & nl & "bb" );
+cb.run( 1 );
+testkit.check( "clipboard: host files are saved under the cache, names made safe", io.files.keyExists( "/home/sam/.cache/bxos-try/clipboard/1/My Notes.txt" ) && io.files.keyExists( "/home/sam/.cache/bxos-try/clipboard/1/.bashrc" ) == false );
+testkit.check( "clipboard: then go on the clipboard as a file list", io.fed().last().argv contains "text/uri-list" && io.fed().last().input contains "file:///home/sam/.cache/bxos-try/clipboard/1/My%20Notes.txt" );
+testkit.check( "clipboard: uri decode undoes encode", checks.uriDecode( checks.uriEncode( "/home/sam/año 1.txt" ) ) == "/home/sam/año 1.txt" );
+io.files[ "/home/sam/a b.txt" ] = "AB";
+io.answer( "wl-paste --list-types", 0, "text/uri-list" & nl & "text/plain" & nl );
+io.answer( "wl-paste --no-newline --type text/uri-list", 0, "file:///home/sam/a%20b.txt" & chr( 13 ) & nl & "https://not-a-file" & nl );
+io.push( watcher, "changed" & nl );
+cb.run( 1 );
+testkit.check( "clipboard: guest files are sent one message each", io.messages( fd ).last().type == "file" && io.messages( fd ).last().name == "a b.txt" && io.messages( fd ).last().count == 1 );
+io.push( fd, '{"v":1,"type":"text","bytes":10}' & nl );
+cb.run( 1 );
+testkit.check( "clipboard: a payload on a text message closes the port", !cb.port().isOpen() );
+testkit.check( "clipboard: and the watcher stops with it", !cb.source( "clipboard" ).isOpen() );
+
+// ---- display ----
+io = new lib.FakeIo();
+io.envs[ "HYPRLAND_INSTANCE_SIGNATURE" ] = "abc";
+io.envs[ "XDG_RUNTIME_DIR" ] = "/run/user/1000";
+io.answer( "hyprctl monitors -j", 0, '[{"name":"Virtual-1","x":0,"y":0,"width":2560,"height":1600,"scale":2,"focused":true}]' );
+d = new bxtry.bridges.Display( io, "unix:/display" );
+fd = connect( d, io, "display" );
+m = io.messages( fd ).last();
+testkit.check( "display: outputs go out after hello", m.type == "outputs" && m.outputs[ 1 ].name == "Virtual-1" && m.outputs[ 1 ].width == 2560 && m.outputs[ 1 ].scale == 2 );
+testkit.check( "display: Hyprland's event socket is opened", arrayFind( io.opened(), "unix:/run/user/1000/hypr/abc/.socket2.sock" ) > 0 );
+ev = d.source( "events" ).fd();
+count = io.messages( fd ).len();
+io.push( ev, "workspace>>2" & nl );
+d.run( 1 );
+testkit.check( "display: other events send nothing", io.messages( fd ).len() == count );
+io.answer( "hyprctl monitors -j", 0, '[{"name":"Virtual-1","x":0,"y":0,"width":1920,"height":1080,"scale":1,"focused":true}]' );
+io.push( ev, "monitoradded>>Virtual-1" & nl );
+d.run( 1 );
+testkit.check( "display: a monitor event sends the new outputs", io.messages( fd ).len() == count + 1 && io.messages( fd ).last().outputs[ 1 ].width == 1920 );
+io.push( ev, "configreloaded>>" & nl );
+d.run( 1 );
+testkit.check( "display: unchanged outputs are not sent again", io.messages( fd ).len() == count + 1 );
+
+// ---- timezone ----
+io = new lib.FakeIo();
+tz = new bxtry.bridges.Timezone( io, "unix:/tz" );
+fd = connect( tz, io, "timezone" );
+follow = new bxtry.models.timezone.TimezoneFollow( io );
+io.files[ "/usr/share/zoneinfo/America/Chicago" ] = "TZif";
+io.answer( "timedatectl show", 0, "UTC" & nl );
+io.push( fd, '{"v":1,"type":"zone","zone":"America/Chicago"}' & nl );
+tz.run( 1 );
+testkit.check( "timezone: a real zone is set", io.ran( "timedatectl set-timezone America/Chicago" ) );
+testkit.check( "timezone: a zone that is not installed is refused", follow.apply( "Mars/Olympus" ) == "invalid" );
+testkit.check( "timezone: a path is refused", follow.apply( "../../etc/passwd" ) == "invalid" );
+before = io.calls().len();
+io.push( fd, '{"v":1,"type":"zone","zone":"../../etc/passwd"}' & nl );
+tz.run( 1 );
+testkit.check( "timezone: the bridge drops a message with a bad zone", io.calls().len() == before && tz.lastResult() == "invalid" );
+io.answer( "timedatectl show", 0, "America/Chicago" & nl );
+testkit.check( "timezone: the same zone does nothing", follow.apply( "America/Chicago" ) == "same" );
+io.files[ "/var/lib/bxos-try/timezone" ] = "off" & nl;
+testkit.check( "timezone: following off does nothing", follow.apply( "America/Chicago" ) == "off" );
+
+// ---- keyboard ----
+io = new lib.FakeIo();
+kb = new bxtry.bridges.Keyboard( io, "unix:/kb" );
+fd = connect( kb, io, "keyboard" );
+io.push( fd, '{"v":1,"type":"layout","layout":"de","variant":"nodeadkeys","model":"applealu_iso"}' & nl );
+kb.run( 1 );
+testkit.check( "keyboard: the layout goes to Hyprland", io.ran( 'hyprctl eval hl.config({ input = { kb_layout = "de", kb_variant = "nodeadkeys", kb_model = "applealu_iso" } })' ) );
+before = io.calls().len();
+io.push( fd, '{"v":1,"type":"layout","layout":"de\", kb_options = \"x"}' & nl );
+kb.run( 1 );
+testkit.check( "keyboard: a layout that could break out of the Lua string is refused", io.calls().len() == before );
+
+// ---- battery ----
+io = new lib.FakeIo();
+bat = new bxtry.bridges.Battery( io, "unix:/bat" );
+fd = connect( bat, io, "battery" );
+io.push( fd, '{"v":1,"type":"battery","present":false,"percent":0,"charging":false,"ac":true}' & nl );
+bat.run( 1 );
+testkit.check( "battery: a host without a battery loads nothing", !io.ran( "modprobe" ) );
+io.push( fd, '{"v":1,"type":"battery","present":true,"percent":82,"charging":false,"ac":false}' & nl );
+bat.run( 1 );
+p = "/sys/module/test_power/parameters";
+testkit.check( "battery: test_power is loaded", io.ran( "modprobe test_power" ) );
+testkit.check( "battery: the snapshot is written", io.files[ p & "/battery_capacity" ] == "82" && io.files[ p & "/battery_status" ] == "discharging" && io.files[ p & "/ac_online" ] == "off" );
+io.push( fd, '{"v":1,"type":"battery","present":true,"percent":100,"charging":false,"ac":true}' & nl );
+bat.run( 1 );
+testkit.check( "battery: on mains and full", io.files[ p & "/battery_status" ] == "full" && io.files[ p & "/ac_online" ] == "on" );
+io.push( fd, '{"v":1,"type":"battery","present":true,"percent":"lots"}' & nl );
+bat.run( 1 );
+testkit.check( "battery: a bad percent counts as 0", io.files[ p & "/battery_capacity" ] == "0" );
+
+// ---- awake ----
+io = new lib.FakeIo();
+io.answer( "systemd-inhibit --list", 0, "" );
+aw = new bxtry.bridges.Awake( io, "unix:/awake" );
+fd = connect( aw, io, "awake" );
+testkit.check( "awake: the state goes out after hello", io.messages( fd ).last().type == "awake" && io.messages( fd ).last().on == false );
+io.answer( "systemd-inhibit --list", 0, "noctalia 1000 sam 1234 qs idle Keep awake block" & nl );
+io.advance( 6000 );
+aw.run( 1 );
+testkit.check( "awake: an idle inhibitor turns it on", io.messages( fd ).last().on == true );
+io.answer( "systemd-inhibit --list", 0, "NetworkManager 0 root 400 NetworkManager sleep NetworkManager needs to turn off networks delay" & nl );
+io.advance( 6000 );
+aw.run( 1 );
+testkit.check( "awake: a sleep delay does not count", io.messages( fd ).last().on == false );
+
+// ---- audio devices ----
+io = new lib.FakeIo();
+io.envs[ "XDG_RUNTIME_DIR" ] = "/run/user/1000";
+ad = new bxtry.bridges.AudioDevices( io, "unix:/audio" );
+fd = connect( ad, io, "audio-devices" );
+testkit.check( "audio: the local socket is open", io.ran( "listen /run/user/1000/bxos-try/audio-devices.sock" ) );
+io.push( fd, '{"v":1,"type":"devices","outputs":[{"id":"spk","name":"MacBook Speakers","default":true},{"id":"bad"}],"inputs":[{"id":"mic","name":"Mic"}]}' & nl );
+ad.run( 1 );
+saved = jsonDeserialize( io.files[ "/run/user/1000/bxos-try/audio-devices.json" ] );
+testkit.check( "audio: well-formed devices are kept", saved.outputs.len() == 1 && saved.outputs[ 1 ].name == "MacBook Speakers" && saved.inputs[ 1 ].id == "mic" );
+listener = io.lastFd() - 0;
+for ( k in io.listeners ) listener = k;
+c = io.client( listener, '{"op":"use","kind":"output","id":"spk"}' );
+ad.run( 1 );
+ad.run( 1 );
+testkit.check( "audio: a local use request reaches the host", io.messages( fd ).last().type == "use" && io.messages( fd ).last().id == "spk" );
+testkit.check( "audio: and the client gets ok", jsonDeserialize( io.sent( c )[ 1 ] ).ok == true && io.isClosed( c ) );
+c = io.client( listener, '{"op":"use","kind":"output","id":"nope"}' );
+ad.run( 1 );
+ad.run( 1 );
+testkit.check( "audio: an unknown device is refused", jsonDeserialize( io.sent( c )[ 1 ] ).ok == false );
+c = io.client( listener, 'not json' );
+ad.run( 1 );
+ad.run( 1 );
+testkit.check( "audio: junk on the local socket gets an error", jsonDeserialize( io.sent( c )[ 1 ] ).ok == false );
+
+// ---- open ----
+io = new lib.FakeIo();
+op = new bxtry.bridges.Open( io, "unix:/open" );
+io.files[ "/mnt/host/notes/today.md" ] = "x";
+testkit.check( "open: https links", op.message( "https://boxlang.io/docs" ).url == "https://boxlang.io/docs" );
+testkit.check( "open: mailto links", op.message( "mailto:sam@example.com" ).url == "mailto:sam@example.com" );
+testkit.check( "open: other schemes are refused", op.message( "file:///etc/passwd" ).isEmpty() && op.message( "javascript:alert(1)" ).isEmpty() );
+testkit.check( "open: a shared file, relative", op.message( "notes/today.md" ).path == "notes/today.md" );
+testkit.check( "open: a shared file, absolute", op.message( "/mnt/host/notes/today.md" ).path == "notes/today.md" );
+testkit.check( "open: .. is refused", op.message( "notes/../../etc/passwd" ).isEmpty() );
+testkit.check( "open: files outside the share are refused", op.message( "/etc/passwd" ).isEmpty() );
+testkit.check( "open: missing files are refused", op.message( "notes/none.md" ).isEmpty() );
+fd = connect( op, io, "open" );
+for ( k in io.listeners ) listener = k;
+c = io.client( listener, '{"op":"open","target":"https://boxlang.io"}' );
+op.run( 1 );
+op.run( 1 );
+testkit.check( "open: a local request reaches the host", io.messages( fd ).last().type == "open" && io.messages( fd ).last().url == "https://boxlang.io" && jsonDeserialize( io.sent( c )[ 1 ] ).ok );
+
+// ---- camera ----
+io = new lib.FakeIo();
+io.files[ "/dev/video42" ] = "";
+cam = new bxtry.bridges.Camera( io, "unix:/cam" );
+fd = connect( cam, io, "camera" );
+camFd = cam.sources()[ 1 ];
+testkit.check( "camera: opened at 1280x720, primed with a black frame and subscribed", io.cam( camFd ).width == 1280 && io.cam( camFd ).black == 1 && io.cam( camFd ).subscribed );
+testkit.check( "camera: nothing is asked while no app reads it", !arrayFind( io.types( fd ), "start" ) );
+io.setReaders( camFd, 1 );
+cam.run( 1 );
+testkit.check( "camera: an app opening it asks the host to start", io.messages( fd ).last().type == "start" && io.messages( fd ).last().format == "nv12" );
+frame = repeatString( "Y", 1280 * 720 * 3 / 2 );
+io.push( fd, '{"v":1,"type":"frame","width":1280,"height":720,"bytes":1382400}' & nl & frame );
+cam.run( 1 );
+testkit.check( "camera: a frame goes straight to the camera", len( io.raw( camFd ) ) == 1382400 );
+io.setReaders( camFd, 0 );
+cam.run( 1 );
+testkit.check( "camera: the last app closing it stops the host", io.messages( fd ).last().type == "stop" );
+io.push( fd, '{"v":1,"type":"frame","width":640,"height":480,"bytes":460800}' & nl );
+cam.run( 1 );
+testkit.check( "camera: a frame of another size closes the port", !cam.port().isOpen() );
+io2 = new lib.FakeIo();
+cam2 = new bxtry.bridges.Camera( io2, "unix:/cam" );
+connect( cam2, io2, "camera" );
+testkit.check( "camera: without the loopback device the bridge waits", cam2.sources().len() == 0 );
+testkit.done();

@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: follow the host's time zone
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.timezone
+After=bxos-try-host.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge timezone
+Restart=always
+RestartSec=2
+StateDirectory=bxos-try
+
+[Install]
+WantedBy=multi-user.target

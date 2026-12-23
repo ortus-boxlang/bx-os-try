@@ -1,6 +1,6 @@
 # Try BxOS
 
-Status: **design.** Nothing is built yet. The design is in the BxOS docs: [Try BxOS](https://github.com/ortus-boxlang/bx-os/tree/development/docs/try).
+Status: **design.** The guest package (`src/guest`) is built and tested; the app (`src/desktop`) is not started yet. The design is in the BxOS docs: [Try BxOS](https://github.com/ortus-boxlang/bx-os/tree/development/docs/try).
 
 Try BxOS is a desktop app for Windows and macOS that runs the full [BxOS](https://github.com/ortus-boxlang/bx-os) desktop in a fast virtual machine and connects it to your computer: clipboard, files, audio, camera, battery, time zone, keyboard and sign-in. Try BxOS without repartitioning a disk, or use it as your daily Linux desktop next to Windows or macOS.
 
@@ -46,26 +46,41 @@ Try BxOS app (this repository: Tauri + MatchBox)
 
 | Repository | Holds |
 | --- | --- |
-| [`bx-os`](https://github.com/ortus-boxlang/bx-os) | BxOS, the design docs (`docs/try/`), the guest package (`try/guest/`) and the image factory (`try/factory/`) |
-| **`bx-os-try`** (this one) | The app for both systems |
+| [`bx-os`](https://github.com/ortus-boxlang/bx-os) | BxOS, the design docs (`docs/try/`) and the image factory (`try/factory/`) |
+| **`bx-os-try`** (this one) | The app for both systems, and `bxos-try`, its guest side inside the machine |
 | [`bx-os-try-windows`](https://github.com/ortus-boxlang/bx-os-try-windows) | The Windows virtual machine runtime (QEMU, Windows Hypervisor Platform, WINQ-EMU graphics) |
 | [`bx-os-try-mac`](https://github.com/ortus-boxlang/bx-os-try-mac) | The macOS virtual machine runtime (QEMU, Apple's Hypervisor framework, patched VirGL) |
 
-## Layout (planned)
-
-It follows BxLens Desktop, so both apps are built, tested, signed and published the same way.
+## Layout
 
 ```text
-ui/                 Vite + Lit interface
-bx/                 the BoxLang core, compiled to bytecode and embedded
-src-tauri/          the Rust shell: QEMU supervisor, QMP, bridge ports, native bridges
-tests/              TestBox and bx-playwright specs, the MatchBox runtime script
-runtime.lock.json   the runtime version for each system
-docs/               how the app works, for contributors
-manual/             the user guide
+src/
+  guest/              bxos-try, the guest package: BoxLang compiled to one native binary with MatchBox (and a Rust I/O module)
+  desktop/            the app (planned): ui/ (Vite + Lit), bx/ (the BoxLang core), src-tauri/ (the Rust shell)
+tests/guest/          the guest's .bxs suites, its native test against a fake host, and the one-shot tests
+packaging/bxos-try/   the Arch package: PKGBUILD, install hook, and the units, udev rules and scripts it installs
+tools/                build-guest.sh, gen-commands.sh (the generated command index)
+scripts/              MatchBox download, package and repository builds, formatting and DocBox checks
+keys/                 the BxOS package key ([bxos-try] is signed with the same key as [bxos])
 ```
 
-## Develop (planned)
+The app part follows BxLens Desktop, so both apps are built, tested, signed and published the same way.
+
+## The guest package
+
+`bxos-try` is everything the machine needs inside: it reads the host's settings at boot and runs one bridge per host port (clipboard, display, time zone, keyboard, battery, awake, audio devices, camera, open, sudo approval). How it works, its ports and messages: [guest package](https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md).
+
+```bash
+scripts/get-matchbox.sh ~/.local/bin/matchbox           # the MatchBox box.json pins
+bash tools/gen-commands.sh --check                      # the command index matches the command classes
+(cd src/guest && matchbox ../../tests/guest/plumbing_test.bxs)   # also bases, protocol, bridges
+bash tools/build-guest.sh dist/bxos-try                 # the native binary (needs cargo)
+bash tests/guest/native-test.sh dist/bxos-try
+```
+
+CI (`.github/workflows/guest.yml`) runs these on x86_64 and aarch64, builds the package, and publishes the signed `[bxos-try]` pacman repository from `development` and `main` to `https://downloads.ortussolutions.com/ortussolutions/bxos/try/packages/$arch/`. The BxOS image factory adds that repository to Try images, so guests also update with `bxos update`. The version is `src/guest/VERSION`: bump it with every change to the package.
+
+## Develop the app (planned)
 
 You will need Node 22, Rust, the `matchbox` command line (the same build as the `matchbox_vm` in `src-tauri/Cargo.lock`) and, on Linux, the WebKitGTK packages.
 

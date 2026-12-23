@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: tell the host where the screens are
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.display
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge display
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

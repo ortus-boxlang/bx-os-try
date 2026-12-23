@@ -1,0 +1,30 @@
+/**
+ * What a model reports instead of printing, as in bxos (bxos.core.Outcome): each call returns a struct that BaseCommand.show() replays on
+ * the real output. Lets models stay free of printing and exiting.
+ */
+class {
+
+	/**
+	 * Records a result.
+	 *
+	 * @param code The exit code name: ok, negative, failed ...
+	 * @param data The data for the JSON envelope.
+	 * @param lines The lines for people.
+	 * @param dry True for a dry run.
+	 *
+	 * @return { call: "say", code, data, lines, dry }.
+	 */
+	function say( code, data, lines = [], dry = false ) {
+		return { call: "say", code: arguments.code, data: arguments.data, lines: arguments.lines, dry: arguments.dry };
+	}
+
+	/**
+	 * Records an error.
+	 *
+	 * @param code The exit code name.
+	 * @param message The message.
+	 *
+	 * @return { call: "fail", code, message }.
+	 */
+	function fail( code, message ) { return { call: "fail", code: arguments.code, message: arguments.message }; }
+}

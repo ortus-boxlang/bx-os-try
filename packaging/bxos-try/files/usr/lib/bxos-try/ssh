@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# bxos-try-ssh.service: when the app asks (host.json ssh=1), starts sshd and opens port 22 for this boot only. Nothing is enabled or
+# saved, so the next boot without ssh=1 has neither. bx-os/docs/try/guest-package.md
+set -euo pipefail
+BXOS_TRY="${BXOS_TRY:-/usr/bin/bxos-try}"
+want="$("$BXOS_TRY" host get ssh || true)"
+[[ "$want" == 1 ]] || { echo "ssh: not asked for this boot"; exit 0; }
+systemctl cat sshd.service >/dev/null 2>&1 || { echo "ssh: openssh is not installed" >&2; exit 1; }
+systemctl start sshd.service
+if systemctl is-active -q firewalld.service; then firewall-cmd -q --add-service=ssh; fi
+echo "ssh: sshd started for this boot"

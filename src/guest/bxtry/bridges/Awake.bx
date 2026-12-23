@@ -1,0 +1,50 @@
+/**
+ * The awake bridge (user): tells the host to stay awake while something here holds a logind idle inhibitor (a video, a long build with
+ * systemd-inhibit), so the host does not sleep under a busy machine.
+ */
+class extends="bxtry.core.ReportBridge" {
+
+	/**
+	 * The port name.
+	 *
+	 * @return awake.
+	 */
+	function name() { return "awake"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return awake.
+	 */
+	function messageType() { return "awake"; }
+
+	/**
+	 * Looks every 5 seconds.
+	 *
+	 * @return 5000.
+	 */
+	function every() { return 5000; }
+
+	/**
+	 * Whether an idle inhibitor blocks.
+	 *
+	 * @return { on }.
+	 */
+	function snapshot() { return { "on": inhibited() }; }
+
+	/**
+	 * Reads `systemd-inhibit --list` for a blocking lock whose "what" includes idle.
+	 *
+	 * @return True when one blocks.
+	 */
+	function inhibited() {
+		var r = variables.io.exec( [ "systemd-inhibit", "--list", "--no-pager", "--no-legend" ], 5 );
+		if ( r.exitCode != 0 ) return false;
+		for ( var l in listToArray( r.output, chr( 10 ) ) ) {
+			var words = listToArray( trim( l ), " " );
+			if ( words.len() < 3 ) continue;
+			if ( words.last() == "block" && reFind( "(^|\s)([a-z:-]*:)?idle(:[a-z:-]*)?(\s|$)", l ) ) return true;
+		}
+		return false;
+	}
+}
