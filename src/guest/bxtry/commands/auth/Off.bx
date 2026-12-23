@@ -1,0 +1,21 @@
+/**
+ * `bxos-try auth off`: Stop approving sudo on the host (root): takes the line out of /etc/pam.d/sudo.
+ */
+class extends="bxtry.commands.auth.On" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Stops approving sudo on the host (root).", mutates: true, examples: [ "sudo bxos-try auth off" ] };
+	}
+
+	/**
+	 * The state this command sets.
+	 *
+	 * @return False (off).
+	 */
+	function wanted() { return false; }
+}

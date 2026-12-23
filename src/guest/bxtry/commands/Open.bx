@@ -1,0 +1,31 @@
+/**
+ * `bxos-try open TARGET`: Opens a link (http, https, mailto) or a file in the shared folder on the host, through the open bridge.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Opens a link or a file from the shared folder on the host.",
+			mutates: false,
+			arguments: [ { name: "target", required: true, desc: "An http, https or mailto link, or a path in the shared folder" } ],
+			examples: [ "bxos-try open https://boxlang.io", "bxos-try open /mnt/host/notes.md" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		new bxtry.models.bridges.BridgeClient( variables.io ).ask( "open", { op: "open", target: input.argument( "target" ) } );
+		return variables.out.say( "ok", { opened: input.argument( "target" ) }, input.isJson(), [ "opened on the host: " & input.argument( "target" ) ] );
+	}
+}

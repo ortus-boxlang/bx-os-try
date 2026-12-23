@@ -1,0 +1,17 @@
+[Unit]
+Description=Try BxOS: install a newer bxos-try from the app
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionVirtualization=vm
+Requires=bxos-try-host.service
+After=bxos-try-host.service local-fs.target
+Before=bxos-first-boot.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=bxos-try
+ExecStart=/usr/bin/bxos-try package-install
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

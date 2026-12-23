@@ -1,0 +1,79 @@
+/**
+ * The bxos-try router, as bxos.Entry is for bxos: `bxos-try <command> ...` runs main( args ), started by src/Main.bxs. It reads the
+ * words and flags, answers --version and --help everywhere, and hands the rest to bxtry.core.CommandRouter. The commands are the
+ * classes under bxtry.commands (bx-os/docs/try/guest-package.md lists them); exit codes are bxtry.util.Exit's.
+ */
+class {
+
+	/**
+	 * Creates the router.
+	 *
+	 * @param io The bxtry.util.Io for the commands; "" makes the real one.
+	 *
+	 * @return The router.
+	 */
+	function init( io = "" ) {
+		variables.io = isSimpleValue( arguments.io ) ? new bxtry.util.Io() : arguments.io;
+		return this;
+	}
+
+	/**
+	 * Runs a command and exits with its code.
+	 *
+	 * @param rawArgs The words after bxos-try.
+	 *
+	 * @return Nothing; it exits.
+	 */
+	function main( rawArgs = [] ) {
+		CLIExit( route( arguments.rawArgs, new bxtry.util.Cli( new bxtry.util.Version().current() ) ) );
+	}
+
+	/**
+	 * Runs a command (main() without the exit, so tests can call it).
+	 *
+	 * @param rawArgs The words after bxos-try.
+	 * @param cli The bxtry.util.Cli (a bxtry.core.RecordingCli in tests).
+	 *
+	 * @return The exit code.
+	 */
+	function route( rawArgs, cli ) {
+		var args = parse( arguments.rawArgs );
+		var words = args.positionals.len() ? args.positionals : [ "help" ];
+		var asJson = structKeyExists( args.options, "json" );
+		// --version and --help work everywhere, before anything looks at the other flags (as in bxos)
+		if ( !args.positionals.len() && ( structKeyExists( args.options, "version" ) || structKeyExists( args.options, "v" ) ) ) {
+			return bxtry.core.CommandRouter::dispatch( [ "version" ], asJson ? { json: true } : {}, arguments.cli, variables.io );
+		}
+		if ( structKeyExists( args.options, "help" ) || structKeyExists( args.options, "h" ) ) {
+			var helpWords = [ "help" ];
+			helpWords.append( args.positionals, true );
+			return bxtry.core.CommandRouter::dispatch( helpWords, asJson ? { json: true } : {}, arguments.cli, variables.io );
+		}
+		var code = bxtry.core.CommandRouter::dispatch( words, args.options, arguments.cli, variables.io );
+		if ( code >= 0 ) return code;
+		return arguments.cli.fail( words[ 1 ], "usage", "unknown command " & words[ 1 ] & " (bxos-try help lists the commands)", asJson );
+	}
+
+	/**
+	 * Splits the arguments the way CLIGetArgs() does: --name=value, --name (true), -x (true), and words.
+	 *
+	 * @param rawArgs The words after bxos-try.
+	 *
+	 * @return { positionals, options }.
+	 */
+	function parse( rawArgs ) {
+		var out = { positionals: [], options: {} };
+		for ( var a in arguments.rawArgs ) {
+			if ( left( a, 2 ) == "--" && len( a ) > 2 ) {
+				var k = mid( a, 3, len( a ) );
+				if ( find( "=", k ) ) out.options[ listFirst( k, "=" ) ] = listRest( k, "=" );
+				else out.options[ k ] = true;
+			} else if ( left( a, 1 ) == "-" && len( a ) > 1 ) {
+				for ( var i = 2; i <= len( a ); i++ ) out.options[ mid( a, i, 1 ) ] = true;
+			} else {
+				out.positionals.append( a );
+			}
+		}
+		return out;
+	}
+}

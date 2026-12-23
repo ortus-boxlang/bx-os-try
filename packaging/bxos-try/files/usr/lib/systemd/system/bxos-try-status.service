@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: send the status report to the app
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.status
+After=bxos-try-host.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge status
+Restart=always
+RestartSec=2
+StateDirectory=bxos-try
+
+[Install]
+WantedBy=multi-user.target

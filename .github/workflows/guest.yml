@@ -1,0 +1,169 @@
+name: Guest (bxos-try)
+# bxos-try, the guest side of the Try BxOS app (src/guest): tests, the native binary for x86_64 and aarch64, the Arch package, and the
+# [bxos-try] pacman repository on S3. Pushes to development (beta) and main (stable) publish; pull requests only build and test. The same
+# approach and org secrets as bx-os (its jobs 4, 4b, 7 and 8): AWS_ACCESS_KEY, AWS_ACCESS_SECRET and BXOS_PKG_SIGNING_KEY.
+on:
+  push:
+    branches: [development, main]
+  pull_request:
+    branches: [development]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bxos-try-guest-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  validate:
+    name: 1 - Validate source and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scripts parse, files are formatted, DocBox on every function, the one-shots work
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/*.sh scripts/lib/*.sh tools/*.sh tests/guest/*.sh packaging/bxos-try/PKGBUILD packaging/bxos-try/bxos-try.install packaging/bxos-try/files/usr/lib/bxos-try/*
+          bash scripts/format.sh --check
+          bash scripts/check-docbox.sh
+          bash tests/guest/oneshots-test.sh
+          # no em dashes anywhere (house style)
+          if git grep -nF "$(printf '\xe2\x80\x94')" -- . ':!keys'; then echo "::error::em dash found"; exit 1; fi
+  guest:
+    name: 2 - Compile and test bxos-try (${{ matrix.arch }})
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            file: x86-64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            file: aarch64
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Cache Cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: guest-cargo-${{ matrix.arch }}-${{ hashFiles('box.json', 'src/guest/native/**') }}
+          restore-keys: guest-cargo-${{ matrix.arch }}-
+      - name: Get MatchBox (official snapshot, else built from source)
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/get-matchbox.sh "$HOME/.local/bin/matchbox"
+          cat "$HOME/.local/bin/matchbox.info"
+      - name: Command index, unit tests, native binary and its tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          bash tools/gen-commands.sh --check
+          (cd src/guest && matchbox ../../tests/guest/bases_test.bxs)
+          (cd src/guest && matchbox ../../tests/guest/protocol_test.bxs)
+          (cd src/guest && matchbox ../../tests/guest/plumbing_test.bxs)
+          (cd src/guest && matchbox ../../tests/guest/bridges_test.bxs)
+          bash tools/build-guest.sh dist/bxos-try
+          file dist/bxos-try | grep -q '${{ matrix.file }}'
+          bash tests/guest/native-test.sh dist/bxos-try
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bxos-try-linux-${{ matrix.arch }}
+          path: dist/bxos-try
+          if-no-files-found: error
+  package:
+    name: 3 - Package and repository (${{ matrix.arch }})
+    needs: guest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bxos-try-linux-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}
+      - name: Put the binary where the PKGBUILD looks
+        run: install -m 755 "dist/${{ matrix.arch }}/bxos-try" "dist/bxos-try-${{ matrix.arch }}"
+      - name: Make the build container (archlinux:latest, or Arch Linux ARM made from its rootfs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.arch }}" == aarch64 ]]; then
+            echo "IMAGE=$(bash scripts/alarm-container.sh)" >> "$GITHUB_ENV"
+          else
+            echo "IMAGE=archlinux:latest" >> "$GITHUB_ENV"
+          fi
+      - name: Build the package with makepkg (not as root)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pkgs
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/pkgs:/out" "$IMAGE" bash -c 'cp -r /src /bx && cd /bx && bash scripts/build-package.sh /out'
+          sudo chown -R "$(id -u)" pkgs
+          for f in usr/bin/bxos-try usr/lib/systemd/system/bxos-try-host.service usr/lib/systemd/user/bxos-try-clipboard.service usr/lib/udev/rules.d/70-bxos-try.rules; do
+            tar -tf pkgs/bxos-try-*.pkg.tar.zst | grep -x "$f" >/dev/null || { echo "bxos-try lacks $f"; exit 1; }
+          done
+      - name: Build the repository folder (signed when the key is set; the stable channel never ships unsigned)
+        shell: bash
+        env:
+          BXOS_PKG_SIGNING_KEY: ${{ secrets.BXOS_PKG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mode="$(docker run --rm -e BXOS_PKG_SIGNING_KEY -v "$PWD:/w" -w /w "$IMAGE" bash scripts/build-pkg-repo.sh build/packages/${{ matrix.arch }} pkgs/*.pkg.tar.zst)"
+          sudo chown -R "$(id -u)" build
+          if [[ "$mode" == unsigned ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              echo "::error::BXOS_PKG_SIGNING_KEY is missing: a stable release never publishes an unsigned package repository"; exit 1
+            fi
+            echo "::warning::BXOS_PKG_SIGNING_KEY is not set: the package repository is UNSIGNED"
+          fi
+          ls -l build/packages/${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bxos-try-packages-${{ matrix.arch }}
+          path: build/packages
+          if-no-files-found: error
+  publish:
+    name: 4 - Publish [bxos-try] to S3
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main')
+    needs: package
+    runs-on: ubuntu-latest
+    env:
+      HAS_S3: ${{ secrets.AWS_ACCESS_KEY != '' && secrets.AWS_ACCESS_SECRET != '' }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bxos-try-packages-*
+          merge-multiple: true
+          path: build/packages
+      - name: Upload to S3 (public-read; one folder per architecture under ortussolutions/bxos/try/packages)
+        if: env.HAS_S3 == 'true'
+        uses: jakejarvis/s3-sync-action@master
+        with:
+          args: --acl public-read
+        env:
+          AWS_S3_BUCKET: "downloads.ortussolutions.com"
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_ACCESS_SECRET }}
+          SOURCE_DIR: "build/packages"
+          DEST_DIR: "ortussolutions/bxos/try/packages"

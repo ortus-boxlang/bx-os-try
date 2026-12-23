@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# bxos-try-grow-root.service: grows the root partition and its btrfs to the whole disk when the disk has room after it (a new machine,
+# or a disk the app made bigger). Runs each boot; does nothing when there is no free space. bx-os/docs/try/guest-package.md
+set -euo pipefail
+BXOS_TRY="${BXOS_TRY:-/usr/bin/bxos-try}"
+src="$(findmnt -n -o SOURCE /)"
+part="${src%%\[*}"
+[[ -b "$part" ]] || { echo "grow-root: / is on $src, not a partition: nothing to do"; exit 0; }
+disk="/dev/$(lsblk -n -o PKNAME "$part" | head -1)"
+num="$(cat "/sys/class/block/$(basename "$part")/partition" 2>/dev/null || true)"
+[[ -b "$disk" && -n "$num" ]] || { echo "grow-root: cannot tell the disk of $part"; exit 0; }
+# the free space right after our partition, in sectors; the last partition only (sfdisk cannot move the ones after it)
+last="$(sfdisk -l -q -o Device "$disk" | tail -1 | tr -d ' ')"
+[[ "$last" == "$part" ]] || { echo "grow-root: $part is not the last partition on $disk"; exit 0; }
+free="$(sfdisk -F -q "$disk" | awk 'NR > 0 && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }')"
+# less than 32 MiB (65536 sectors of 512 bytes) is alignment slack, not room
+if (( free < 65536 )); then echo "grow-root: no room after $part"; exit 0; fi
+# a disk that grew keeps GPT's backup header at its old end: move it to the new end first (a no-op otherwise)
+sfdisk -q --relocate gpt-bak-std "$disk" 2>/dev/null || true
+echo ", +" | sfdisk -q --no-reread --no-tell-kernel -N "$num" "$disk"
+partx -u -n "$num" "$disk"
+btrfs filesystem resize max /
+echo "grow-root: $part grown by $(( free / 2048 )) MiB"

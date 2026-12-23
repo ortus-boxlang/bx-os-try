@@ -1,0 +1,102 @@
+/**
+ * The status report the Try BxOS app shows on its start menu and in diagnostics: versions, image, kernel, the last package install,
+ * whether the desktop is up, and the bxos-try ports this machine has. `bxos-try status` prints it; the status bridge sends it.
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * Builds the report.
+	 *
+	 * @return { bxos, package, image, snapshot, edition, arch, kernel { running, installed }, install { result, at }, desktop, ports }.
+	 */
+	function report() {
+		var fos = readJson( "/usr/lib/bxos/full-os.json" );
+		var inst = readJson( variables.io.env( "BXOS_TRY_INSTALL_FILE", "/var/lib/bxos-try/install.json" ) );
+		return {
+			"bxos": bxosVersion(),
+			"package": packageVersion( "bxos-try" ),
+			"image": fos.image ?: "",
+			"snapshot": fos.snapshot ?: "",
+			"edition": fos.edition ?: "",
+			"arch": fos.arch ?: output( [ "uname", "-m" ], 5 ),
+			"kernel": { "running": output( [ "uname", "-r" ], 5 ), "installed": kernelInstalled() },
+			"install": { "result": inst.result ?: "none", "at": inst.at ?: "" },
+			"desktop": desktop(),
+			"ports": ports()
+		};
+	}
+
+	/**
+	 * The report for people.
+	 *
+	 * @param r A report from report().
+	 *
+	 * @return Lines.
+	 */
+	function lines( r ) {
+		var k = arguments.r.kernel;
+		return [
+			"BxOS        " & arguments.r.bxos,
+			"bxos-try    " & arguments.r.package,
+			"image       " & arguments.r.image & ( len( arguments.r.snapshot ) ? " (" & arguments.r.snapshot & ")" : "" ),
+			"kernel      " & k.running & ( len( k.installed ) && k.installed != k.running ? " (installed " & k.installed & ": restart to use it)" : "" ),
+			"install     " & arguments.r.install.result & ( len( arguments.r.install.at ) ? " at " & arguments.r.install.at : "" ),
+			"desktop     " & arguments.r.desktop,
+			"ports       " & ( arguments.r.ports.len() ? arguments.r.ports.toList( ", " ) : "none (not started by the Try BxOS app)" )
+		];
+	}
+
+	/**
+	 * The bxos version, from `bxos version --json`.
+	 *
+	 * @return The version, or "" when bxos is missing.
+	 */
+	function bxosVersion() {
+		var text = output( [ "bxos", "version", "--json" ] );
+		if ( !isJSON( text ) ) return "";
+		var j = jsonDeserialize( text );
+		if ( !isStruct( j ) ) return "";
+		var d = j.data ?: j;
+		return isStruct( d ) && isSimpleValue( d.version ?: "" ) ? ( d.version ?: "" ) : "";
+	}
+
+	/**
+	 * The newest installed kernel (the last /usr/lib/modules folder with a vmlinuz).
+	 *
+	 * @return Its release, or "".
+	 */
+	function kernelInstalled() {
+		var best = "";
+		for ( var d in variables.io.list( "/usr/lib/modules" ) ) if ( variables.io.exists( "/usr/lib/modules/" & d & "/vmlinuz" ) ) best = d;
+		return best;
+	}
+
+	/**
+	 * Whether someone is logged in to the desktop.
+	 *
+	 * @return ready when a Wayland session is active, else login.
+	 */
+	function desktop() {
+		var text = output( [ "loginctl", "list-sessions", "--no-legend", "--json=short" ] );
+		if ( !isJSON( text ) ) return "login";
+		var list = jsonDeserialize( text );
+		if ( !isArray( list ) ) return "login";
+		for ( var s in list ) {
+			if ( !isStruct( s ) || !s.keyExists( "session" ) ) continue;
+			var props = listToArray( variables.io.exec( [ "loginctl", "show-session", s.session, "--property=Type", "--property=State", "--value" ], 10 ).output, chr( 10 ) );
+			if ( props.len() >= 2 && trim( props[ 1 ] ) == "wayland" && trim( props[ 2 ] ) == "active" ) return "ready";
+		}
+		return "login";
+	}
+
+	/**
+	 * The bxos-try ports this machine has (the app adds one virtio-serial port per bridge).
+	 *
+	 * @return Port names, for example [ "status", "clipboard" ].
+	 */
+	function ports() {
+		var out = [];
+		for ( var n in variables.io.list( "/dev/virtio-ports" ) ) if ( left( n, 12 ) == "io.bxos.try." ) out.append( mid( n, 13, len( n ) ) );
+		return out;
+	}
+}

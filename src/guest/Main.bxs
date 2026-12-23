@@ -1,0 +1,9 @@
+// The bxos-try program: `bxos-try <command> ...`. This script is what MatchBox compiles; the router is the class bxtry.Entry.
+// Kept a one-line launcher, like src/Main.bxs for bxos (MatchBox frees memory as it goes when the entry is a script).
+try {
+	new bxtry.Entry().main( server.cli.args );
+} catch ( any e ) {
+	// an unexpected error is an internal error: exit code 9
+	println( "bxos-try: internal error: " & e.message );
+	CLIExit( 9 );
+}

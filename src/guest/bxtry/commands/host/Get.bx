@@ -1,0 +1,33 @@
+/**
+ * `bxos-try host get KEY`: Prints one of the host's settings; exit 1 when the host did not send it. The bash one-shots read settings
+ * this way.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Prints one of the host's settings (exit 1 when it is not set).",
+			mutates: false,
+			arguments: [ { name: "key", required: true, desc: "The setting, for example shared_folder" } ],
+			examples: [ "bxos-try host get shared_folder", "bxos-try host get timezone --json" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var key = input.argument( "key" );
+		var value = new bxtry.models.host.HostSettings( variables.io ).get( key );
+		return variables.out.say( len( value ) ? "ok" : "negative", { key: key, value: value }, input.isJson(), len( value ) ? [ value ] : [] );
+	}
+}

@@ -1,0 +1,198 @@
+/**
+ * The clipboard bridge (user): one clipboard for both machines. Text, PNG images and copied files go both ways. Changes here are seen by
+ * watching `wl-paste --watch`; what the host sends is put on the clipboard with wl-copy (files are saved under
+ * ~/.cache/bxos-try/clipboard/N/ and copied as a uri-list). What the host just set is not sent back.
+ */
+class extends="bxtry.core.PayloadBridge" {
+
+	/**
+	 * Creates the bridge and its wl-paste watcher.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		watch( "clipboard", new bxtry.sources.ProcessSource( arguments.io, [ "wl-paste", "--watch", "sh", "-c", "cat >/dev/null; echo changed" ] ) );
+		variables.mine = "";
+		variables.incoming = [];
+		variables.batch = 0;
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return clipboard.
+	 */
+	function name() { return "clipboard"; }
+
+	/**
+	 * Images and files carry bytes.
+	 *
+	 * @return { image, file }: maxFile() each.
+	 */
+	function payloads() { return { "image": maxFile(), "file": maxFile() }; }
+
+	/**
+	 * The largest image or file.
+	 *
+	 * @return 32 MiB.
+	 */
+	function maxFile() { return 33554432; }
+
+	/**
+	 * The most bytes of files in one copy.
+	 *
+	 * @return 64 MiB.
+	 */
+	function maxFiles() { return 67108864; }
+
+	/**
+	 * Starts watching once the host is there.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() { source( "clipboard" ).open(); }
+
+	/**
+	 * Stops watching while the host is away.
+	 *
+	 * @return Nothing.
+	 */
+	function onClosed() { source( "clipboard" ).close(); }
+
+	/**
+	 * Restarts the watcher if it ended.
+	 *
+	 * @return Nothing.
+	 */
+	function tick() { if ( isReady() ) source( "clipboard" ).open(); }
+
+	/**
+	 * The clipboard changed here: send it.
+	 *
+	 * @param key The source (clipboard).
+	 * @param lines One line per change.
+	 *
+	 * @return Nothing.
+	 */
+	function onLines( key, lines ) { share(); }
+
+	/**
+	 * Sends what is on the clipboard: files when there is a uri-list, else a PNG image, else text.
+	 *
+	 * @return What was sent (files, image or text), or "".
+	 */
+	function share() {
+		var types = listToArray( variables.io.exec( [ "wl-paste", "--list-types" ], 5 ).output, chr( 10 ) ).map( ( t ) => trim( t ) );
+		if ( arrayFind( types, "text/uri-list" ) ) {
+			var list = variables.io.exec( [ "wl-paste", "--no-newline", "--type", "text/uri-list" ], 5 ).output;
+			if ( hash( list ) == variables.mine ) return "";
+			return sendFiles( list ) ? "files" : "";
+		}
+		if ( arrayFind( types, "image/png" ) ) {
+			var img = variables.io.capture( [ "wl-paste", "--type", "image/png" ], maxFile(), 10 );
+			if ( img.exitCode != 0 || !len( img.data ) || hash( img.data ) == variables.mine ) return "";
+			return send( "image", { "mime": "image/png" }, img.data ) ? "image" : "";
+		}
+		var textType = "";
+		for ( var t in types ) {
+			if ( t == "text/plain;charset=utf-8" || t == "UTF8_STRING" || t == "text/plain" ) {
+				textType = t;
+				break;
+			}
+		}
+		if ( !len( textType ) ) return "";
+		var r = variables.io.exec( [ "wl-paste", "--no-newline", "--type", textType ], 5 );
+		if ( r.exitCode != 0 || hash( r.output ) == variables.mine || len( r.output ) > 1000000 ) return "";
+		return send( "text", { "text": r.output } ) ? "text" : "";
+	}
+
+	/**
+	 * Sends copied files, one message each (at most 32 files and maxFiles() bytes; bigger files are skipped).
+	 *
+	 * @param list A text/uri-list.
+	 *
+	 * @return True when at least one file was sent and none failed.
+	 */
+	function sendFiles( list ) {
+		var paths = [];
+		var total = 0;
+		for ( var u in listToArray( arguments.list, chr( 10 ) & chr( 13 ) ) ) {
+			u = trim( u );
+			if ( left( u, 7 ) != "file://" ) continue;
+			var p = variables.checks.uriDecode( mid( u, 8, len( u ) ) );
+			var s = variables.io.size( p );
+			if ( s < 0 || s > maxFile() ) continue;
+			total += s;
+			if ( total > maxFiles() || paths.len() >= 32 ) break;
+			paths.append( p );
+		}
+		var i = 0;
+		for ( var p in paths ) {
+			if ( !send( "file", { "name": listLast( p, "/" ), "index": i, "count": paths.len() }, variables.io.binary( p ) ) ) return false;
+			i++;
+		}
+		return paths.len() > 0;
+	}
+
+	/**
+	 * Puts what the host sent on the clipboard.
+	 *
+	 * @param m The message: text, image or file.
+	 * @param payload The image or file bytes.
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) {
+		if ( arguments.m.type == "text" ) {
+			var t = variables.wire.text( arguments.m, "text", 1048576 );
+			if ( isNull( t ) ) return;
+			variables.mine = hash( t );
+			variables.io.feed( [ "wl-copy", "--type", "text/plain;charset=utf-8" ], t );
+		} else if ( arguments.m.type == "image" ) {
+			var mime = variables.wire.text( arguments.m, "mime", 64, "image/png" );
+			if ( isNull( mime ) || !len( arguments.payload ) ) return;
+			variables.mine = hash( arguments.payload );
+			variables.io.feed( [ "wl-copy", "--type", "image/png" ], arguments.payload );
+		} else if ( arguments.m.type == "file" ) {
+			takeFile( arguments.m, arguments.payload );
+		}
+	}
+
+	/**
+	 * Saves one file of a copy from the host; after the last one the whole set goes on the clipboard as a uri-list.
+	 *
+	 * @param m The file message { name, index, count }.
+	 * @param payload The file's bytes.
+	 *
+	 * @return The saved path, or "" when the message or name was refused.
+	 */
+	function takeFile( m, payload ) {
+		var name = variables.wire.text( arguments.m, "name", 255 );
+		var index = variables.wire.whole( arguments.m, "index", 0, 31 );
+		var count = variables.wire.whole( arguments.m, "count", 1, 32 );
+		if ( isNull( name ) || isNull( index ) || isNull( count ) || index >= count ) return "";
+		if ( index == 0 ) {
+			variables.batch++;
+			variables.incoming = [];
+		}
+		name = variables.checks.fileName( name );
+		if ( !len( name ) ) return "";
+		var path = variables.io.env( "HOME", "/tmp" ) & "/.cache/bxos-try/clipboard/" & variables.batch & "/" & name;
+		variables.io.save( path, arguments.payload );
+		variables.incoming.append( path );
+		if ( index == count - 1 ) {
+			var list = "";
+			for ( var p in variables.incoming ) list &= "file://" & variables.checks.uriEncode( p ) & chr( 13 ) & chr( 10 );
+			variables.mine = hash( list );
+			variables.io.feed( [ "wl-copy", "--type", "text/uri-list" ], list );
+			variables.incoming = [];
+		}
+		return path;
+	}
+}

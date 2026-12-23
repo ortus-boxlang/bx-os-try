@@ -1,0 +1,135 @@
+/**
+ * The host's settings for this machine: the Try BxOS app sends them as the systemd credential bxostry.host (SMBIOS type 11), a line of
+ * KEY=VALUE words. write() checks each value and saves the result as /run/bxos-try/host.json for bxos first-boot, the bash one-shots
+ * (`bxos-try host get KEY`) and the bridges. A value that breaks its rule is dropped and its key listed under "rejected".
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * Creates the model.
+	 *
+	 * @param io The bxtry.util.Io; "" makes the real one.
+	 *
+	 * @return The model.
+	 */
+	function init( io = "" ) {
+		super.init( arguments.io );
+		variables.checks = new bxtry.util.Checks();
+		return this;
+	}
+
+	/**
+	 * Where the settings are saved.
+	 *
+	 * @return BXOS_TRY_HOST_FILE, or /run/bxos-try/host.json.
+	 */
+	function file() { return variables.io.env( "BXOS_TRY_HOST_FILE", "/run/bxos-try/host.json" ); }
+
+	/**
+	 * The rule of each known key.
+	 *
+	 * @return A struct: key to regular expression.
+	 */
+	function rules() {
+		return {
+			"host": "windows|macos",
+			"host_version": "[A-Za-z0-9._+ -]{1,40}",
+			"app_version": "[0-9A-Za-z._+-]{1,40}",
+			"keyboard": variables.checks.pattern( "layout" ),
+			"keyboard_variant": variables.checks.pattern( "variant" ),
+			"keyboard_model": "[a-z0-9_]{1,32}",
+			"locale": variables.checks.pattern( "locale" ),
+			"timezone": variables.checks.pattern( "zone" ),
+			"shared_folder": "[A-Za-z0-9_=-]{1,120}",
+			"gpu": "virgl|venus|cpu",
+			"ssh": "0|1",
+			"package": variables.checks.pattern( "package" ),
+			"hostname": variables.checks.pattern( "hostname" )
+		};
+	}
+
+	/**
+	 * Parses the credential text.
+	 *
+	 * @param text KEY=VALUE words; keys may carry the prefix "bxostry.".
+	 *
+	 * @return The settings, plus "rejected": the keys whose value broke its rule. An unknown key is kept when its value is plain.
+	 */
+	function parse( text ) {
+		var out = { "rejected": [] };
+		var known = rules();
+		for ( var t in listToArray( reReplace( trim( arguments.text ), "[\s]+", " ", "all" ), " " ) ) {
+			var i = find( "=", t );
+			if ( i < 2 ) continue;
+			var key = left( t, i - 1 );
+			var value = mid( t, i + 1, len( t ) );
+			if ( left( key, 8 ) == "bxostry." ) key = mid( key, 9, len( key ) );
+			if ( !reFind( "^[a-z][a-z0-9_]{0,31}$", key ) || key == "rejected" ) continue;
+			if ( !known.keyExists( key ) ) {
+				if ( reFind( "^[A-Za-z0-9._:+/-]{0,128}$", value ) ) out[ key ] = value;
+				continue;
+			}
+			if ( !reFind( "^(" & known[ key ] & ")$", value ) ) {
+				out.rejected.append( key );
+				continue;
+			}
+			if ( key == "shared_folder" ) {
+				value = variables.checks.folderName( value );
+				if ( !len( value ) ) {
+					out.rejected.append( key );
+					continue;
+				}
+			}
+			out[ key ] = value;
+		}
+		// what bxos first-boot reads: the keyboard as a catalog ID (us-intl), with the bare layout kept
+		if ( out.keyExists( "keyboard" ) ) {
+			out[ "keyboard_layout" ] = out.keyboard;
+			if ( len( out.keyboard_variant ?: "" ) ) out.keyboard = out.keyboard & "-" & out.keyboard_variant;
+		}
+		return out;
+	}
+
+	/**
+	 * Reads the credential (or a file) and saves the checked settings.
+	 *
+	 * @param from A file to read instead of the credential, or "".
+	 *
+	 * @return { file, settings, source }: source is file, credential or none.
+	 */
+	function write( from = "" ) {
+		var text = "";
+		var source = "none";
+		if ( len( arguments.from ) ) {
+			if ( !variables.io.exists( arguments.from ) ) usageError( "no file " & arguments.from );
+			text = variables.io.read( arguments.from );
+			source = "file";
+		} else {
+			var dir = variables.io.env( "CREDENTIALS_DIRECTORY" );
+			if ( len( dir ) && variables.io.exists( dir & "/bxostry.host" ) ) {
+				text = variables.io.read( dir & "/bxostry.host" );
+				source = "credential";
+			}
+		}
+		return { file: file(), settings: saveJson( file(), parse( text ) ), source: source };
+	}
+
+	/**
+	 * The saved settings.
+	 *
+	 * @return The struct, or {} before the first write.
+	 */
+	function settings() { return readJson( file() ); }
+
+	/**
+	 * One saved setting.
+	 *
+	 * @param key The key, for example shared_folder.
+	 *
+	 * @return The value, or "" when the host did not send it.
+	 */
+	function get( key ) {
+		var s = settings();
+		return s.keyExists( arguments.key ) && isSimpleValue( s[ arguments.key ] ) ? s[ arguments.key ] : "";
+	}
+}

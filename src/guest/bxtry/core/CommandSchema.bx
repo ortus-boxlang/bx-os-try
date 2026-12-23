@@ -1,0 +1,116 @@
+/**
+ * The rules for what a command's describe() may return. The generator calls validate() on every command and stops on a problem,
+ * so a typo in a key fails in CI, not for a user. Keys that start with "x-" are free for extensions.
+ * Works with BaseCommand (describe) and tools/gen_commands.bxs.
+ */
+class {
+
+	/** The allowed keys of describe() and the type each must have: string, boolean, array or struct. */
+	static {
+		static.keys = {
+			summary: "string", brief: "string", group: "string", order: "string", mutates: "boolean", note: "string",
+			arguments: "array", flags: "array", examples: "array", aliases: "array", default: "string",
+			exitCodes: "struct", hidden: "boolean", deprecated: "string", usage: "array", output: "struct", passthrough: "boolean"
+		};
+		static.argumentKeys = { name: "string", required: "boolean", variadic: "boolean", choices: "array", default: "string", desc: "string" };
+		static.flagKeys = { name: "string", type: "string", desc: "string", choices: "array" };
+	}
+
+	/**
+	 * Checks one describe() struct against the rules.
+	 *
+	 * @param path The command words, used in the messages.
+	 * @param description The struct a command's describe() returned.
+	 *
+	 * @return An array of problem texts; empty when the description is valid.
+	 */
+	static function validate( path, description ) {
+		var problems = [];
+		if ( !isStruct( arguments.description ) ) return [ arguments.path & ": describe() must return a struct" ];
+		for ( var key in arguments.description ) {
+			if ( left( key, 2 ) == "x-" ) continue;
+			if ( !structKeyExists( static.keys, key ) ) { problems.append( arguments.path & ": unknown key """ & key & """" ); continue; }
+			if ( !typeMatches( arguments.description[ key ], static.keys[ key ] ) ) problems.append( arguments.path & ": " & key & " must be a " & static.keys[ key ] );
+		}
+		if ( !len( arguments.description.summary ?: "" ) && !( arguments.description.hidden ?: false ) ) problems.append( arguments.path & ": summary is required" );
+		var seenOptional = false;
+		for ( var argument in arguments.description.arguments ?: [] ) {
+			if ( !isStruct( argument ) || !len( argument.name ?: "" ) ) { problems.append( arguments.path & ": every argument needs a name" ); continue; }
+			for ( var key in argument ) {
+				if ( left( key, 2 ) == "x-" ) continue;
+				if ( !structKeyExists( static.argumentKeys, key ) ) problems.append( arguments.path & ": argument " & argument.name & " has unknown key """ & key & """" );
+				else if ( !typeMatches( argument[ key ], static.argumentKeys[ key ] ) ) problems.append( arguments.path & ": argument " & argument.name & " " & key & " must be a " & static.argumentKeys[ key ] );
+			}
+			if ( ( argument.variadic ?: false ) && argument != arguments.description.arguments.last() ) problems.append( arguments.path & ": only the last argument may be variadic" );
+		}
+		for ( var flag in arguments.description.flags ?: [] ) {
+			if ( !isStruct( flag ) || !len( flag.name ?: "" ) ) { problems.append( arguments.path & ": every flag needs a name" ); continue; }
+			for ( var key in flag ) {
+				if ( left( key, 2 ) == "x-" ) continue;
+				if ( !structKeyExists( static.flagKeys, key ) ) problems.append( arguments.path & ": flag " & flag.name & " has unknown key """ & key & """" );
+			}
+			if ( !arrayFind( [ "bool", "value", "any" ], flag.type ?: "bool" ) ) problems.append( arguments.path & ": flag " & flag.name & " type must be bool, value or any" );
+		}
+		return problems;
+	}
+
+	/**
+	 * Tells whether a value has the wanted type name.
+	 *
+	 * @param value The value.
+	 * @param wanted string, boolean, array or struct.
+	 *
+	 * @return True when it matches (booleans are told apart from strings by their JSON form).
+	 */
+	/**
+	 * The usage line of a command, from its description.
+	 *
+	 * @param path The command words.
+	 * @param description Its describe() data.
+	 *
+	 * @return For example "Usage: bxos-try host get KEY".
+	 */
+	static function usage( path, description ) {
+		var parts = [ "Usage: bxos-try " & arguments.path ];
+		for ( var argument in arguments.description.arguments ?: [] ) {
+			var word = ( argument.choices ?: [] ).len() ? argument.choices.toList( "|" ) : uCase( argument.name );
+			if ( argument.variadic ?: false ) word &= "...";
+			parts.append( ( argument.required ?: false ) ? word : "[" & word & "]" );
+		}
+		for ( var flag in arguments.description.flags ?: [] ) parts.append( "[--" & flag.name & ( ( flag.type ?: "bool" ) == "value" ? "=" & uCase( flag.name ) : "" ) & "]" );
+		return parts.toList( " " );
+	}
+
+	/**
+	 * The longest command path at the start of some words, from an index.
+	 *
+	 * @param index Descriptions keyed by command words (bxtry.CommandIndex::all()).
+	 * @param words The words typed.
+	 *
+	 * @return { path, used, description }; path is "" when nothing matches.
+	 */
+	static function find( index, words ) {
+		for ( var count = min( arguments.words.len(), 3 ); count >= 1; count-- ) {
+			var path = arguments.words.slice( 1, count ).toList( " " );
+			if ( structKeyExists( arguments.index, path ) ) return { path: path, used: count, description: arguments.index[ path ] };
+		}
+		return { path: "", used: 0, description: {} };
+	}
+
+	/**
+	 * Whether a describe() value has the type the schema wants.
+	 *
+	 * @param value The value.
+	 * @param wanted The type name: array, struct, string or boolean.
+	 *
+	 * @return True when it matches.
+	 */
+	private static function typeMatches( value, wanted ) {
+		switch ( arguments.wanted ) {
+			case "array": return isArray( arguments.value );
+			case "struct": return isStruct( arguments.value );
+			case "boolean": return serializeJSON( arguments.value ) == "true" || serializeJSON( arguments.value ) == "false";
+			default: return isSimpleValue( arguments.value ) && left( serializeJSON( arguments.value ), 1 ) == """";
+		}
+	}
+}

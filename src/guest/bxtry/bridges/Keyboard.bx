@@ -1,0 +1,48 @@
+/**
+ * The keyboard bridge (user): follows the host's keyboard layout ({ "type": "layout", layout, variant, model }) in the running Hyprland
+ * with `hyprctl eval`; the saved configuration is not touched.
+ */
+class extends="bxtry.core.ApplyBridge" {
+
+	/**
+	 * The port name.
+	 *
+	 * @return keyboard.
+	 */
+	function name() { return "keyboard"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return layout.
+	 */
+	function accepts() { return "layout"; }
+
+	/**
+	 * Takes the layout out of a message.
+	 *
+	 * @param m The message.
+	 *
+	 * @return { layout, variant, model }, or null when the layout is missing or a field breaks its rule.
+	 */
+	function read( m ) {
+		var layout = variables.wire.text( arguments.m, "layout", 10, variables.checks.pattern( "layout" ) );
+		if ( isNull( layout ) ) return null;
+		var variant = arguments.m.keyExists( "variant" ) ? variables.wire.text( arguments.m, "variant", 32, variables.checks.pattern( "variant" ) ) : "";
+		var model = arguments.m.keyExists( "model" ) ? variables.wire.text( arguments.m, "model", 32, variables.checks.pattern( "model" ) ) : "";
+		if ( isNull( variant ) || isNull( model ) ) return null;
+		return { "layout": layout, "variant": variant, "model": model };
+	}
+
+	/**
+	 * Sets the layout in Hyprland.
+	 *
+	 * @param value { layout, variant, model }.
+	 *
+	 * @return set, or failed when hyprctl failed.
+	 */
+	function apply( value ) {
+		var lua = 'hl.config({ input = { kb_layout = "' & arguments.value.layout & '", kb_variant = "' & arguments.value.variant & '", kb_model = "' & arguments.value.model & '" } })';
+		return variables.io.exec( [ "hyprctl", "eval", lua ], 10 ).exitCode == 0 ? "set" : "failed";
+	}
+}

@@ -1,0 +1,42 @@
+/**
+ * The status bridge (system): sends the status report (bxtry.models.status.StatusReport) when the host says hello, then every 10 seconds
+ * when it changed.
+ */
+class extends="bxtry.core.ReportBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.status = new bxtry.models.status.StatusReport( arguments.io );
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return status.
+	 */
+	function name() { return "status"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return status.
+	 */
+	function messageType() { return "status"; }
+
+	/**
+	 * The report.
+	 *
+	 * @return The status report.
+	 */
+	function snapshot() { return variables.status.report(); }
+}

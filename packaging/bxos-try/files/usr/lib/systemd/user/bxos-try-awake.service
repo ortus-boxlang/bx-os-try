@@ -1,0 +1,15 @@
+[Unit]
+Description=Try BxOS: keep the host awake while this machine is
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathExists=/dev/virtio-ports/io.bxos.try.awake
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/bxos-try bridge awake
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

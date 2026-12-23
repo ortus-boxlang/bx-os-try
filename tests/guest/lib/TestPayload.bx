@@ -1,0 +1,52 @@
+/**
+ * A PayloadBridge for the base tests: takes "blob" payloads of up to 4 bytes when the message says ok, and keeps them in this.blobs.
+ */
+class extends="bxtry.core.PayloadBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The fake Io.
+	 * @param path The port.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "" ) {
+		super.init( arguments.io, arguments.path, "1.0.0-1" );
+		this.blobs = [];
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return clipboard.
+	 */
+	function name() { return "clipboard"; }
+
+	/**
+	 * Blobs carry up to 4 bytes.
+	 *
+	 * @return { blob: 4 }.
+	 */
+	function payloads() { return { "blob": 4 }; }
+
+	/**
+	 * Takes a blob only when the message says ok.
+	 *
+	 * @param m The message.
+	 *
+	 * @return m.ok.
+	 */
+	function acceptPayload( m ) { return arguments.m.ok ?: false; }
+
+	/**
+	 * Keeps each blob.
+	 *
+	 * @param m The message.
+	 * @param payload The bytes.
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) { if ( arguments.m.type == "blob" ) this.blobs.append( arguments.payload ); }
+}

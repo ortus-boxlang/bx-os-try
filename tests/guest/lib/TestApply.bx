@@ -1,0 +1,57 @@
+/**
+ * An ApplyBridge for the base tests: takes { "type": "set", "n": 0..9 } and keeps each applied value in this.applied.
+ */
+class extends="bxtry.core.ApplyBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The fake Io.
+	 * @param path The port.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "" ) {
+		super.init( arguments.io, arguments.path, "1.0.0-1" );
+		this.applied = [];
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return timezone.
+	 */
+	function name() { return "timezone"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return set.
+	 */
+	function accepts() { return "set"; }
+
+	/**
+	 * Takes n out of a message.
+	 *
+	 * @param m The message.
+	 *
+	 * @return { n }, or null when n is not 0 to 9.
+	 */
+	function read( m ) {
+		var n = variables.wire.whole( arguments.m, "n", 0, 9 );
+		return isNull( n ) ? null : { "n": n };
+	}
+
+	/**
+	 * Keeps the value.
+	 *
+	 * @param value { n }.
+	 *
+	 * @return applied.
+	 */
+	function apply( value ) {
+		this.applied.append( arguments.value.n );
+		return "applied";
+	}
+}

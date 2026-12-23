@@ -1,0 +1,47 @@
+/**
+ * A ReportBridge for the base tests: reports this.state as { "type": "state" } every 2 seconds.
+ */
+class extends="bxtry.core.ReportBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The fake Io.
+	 * @param path The port.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "" ) {
+		super.init( arguments.io, arguments.path, "1.0.0-1" );
+		this.state = { "n": 1 };
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return status.
+	 */
+	function name() { return "status"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return state.
+	 */
+	function messageType() { return "state"; }
+
+	/**
+	 * Reports every 2 seconds.
+	 *
+	 * @return 2000.
+	 */
+	function every() { return 2000; }
+
+	/**
+	 * The report.
+	 *
+	 * @return this.state.
+	 */
+	function snapshot() { return this.state; }
+}

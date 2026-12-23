@@ -1,0 +1,52 @@
+/**
+ * A child process whose output lines a bridge reads, for example `wl-paste --watch`. close() stops the process and reaps it.
+ */
+class extends="bxtry.sources.BaseSource" {
+
+	/**
+	 * Creates the source, not started.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param argv The program and its arguments.
+	 *
+	 * @return The source.
+	 */
+	function init( io, argv ) {
+		super.init( arguments.io );
+		variables.argv = arguments.argv;
+		variables.child = {};
+		return this;
+	}
+
+	/**
+	 * Starts the process when it is not running.
+	 *
+	 * @return True when it runs afterwards.
+	 */
+	function open() {
+		if ( variables.fd >= 0 ) return true;
+		try {
+			variables.child = variables.io.spawn( variables.argv );
+			variables.fd = variables.child.out;
+		} catch ( any e ) {
+			variables.child = {};
+			variables.fd = -1;
+		}
+		return variables.fd >= 0;
+	}
+
+	/**
+	 * Stops the process, closes its pipes and reaps it.
+	 *
+	 * @return Nothing.
+	 */
+	function close() {
+		if ( variables.child.isEmpty() ) return;
+		variables.io.kill( variables.child.pid );
+		variables.io.close( variables.child.in );
+		variables.io.close( variables.child.out );
+		variables.io.reap( variables.child.pid );
+		variables.child = {};
+		variables.fd = -1;
+	}
+}

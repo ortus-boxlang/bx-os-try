@@ -1,0 +1,29 @@
+/**
+ * `bxos-try package-install`: At boot (root), installs the newer bxos-try the Try BxOS app carries. A thin handler over
+ * bxtry.models.install.PackageInstall; exit 6 when the install failed.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Installs the newer bxos-try the Try BxOS app carries (boot, root).", mutates: true, examples: [ "bxos-try package-install" ] };
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var settings = new bxtry.models.host.HostSettings( variables.io ).settings();
+		var r = new bxtry.models.install.PackageInstall( variables.io ).run( settings );
+		var line = "package install: " & r.result & ( len( r.to ) ? " (" & ( len( r.from ) ? r.from : "none" ) & " to " & r.to & ")" : "" );
+		return variables.out.say( r.result == "failed" ? "failed" : "ok", r, input.isJson(), [ line ] );
+	}
+}

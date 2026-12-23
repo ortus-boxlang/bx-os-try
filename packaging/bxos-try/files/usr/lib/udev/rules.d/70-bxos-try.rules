@@ -1,0 +1,15 @@
+# Try BxOS (bxos-try): who may use each host port (bx-os/docs/try/guest-package.md, Ports). System bridges and the sudo approval helper run as
+# root; the desktop bridges run as the logged-in user (uaccess gives the seat's user access).
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.status", OWNER="root", GROUP="root", MODE="0600"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.timezone", OWNER="root", GROUP="root", MODE="0600"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.battery", OWNER="root", GROUP="root", MODE="0600"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.auth", OWNER="root", GROUP="root", MODE="0600"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.clipboard", GROUP="users", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.display", GROUP="users", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.keyboard", GROUP="users", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.awake", GROUP="users", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.audio-devices", GROUP="users", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.open", GROUP="users", MODE="0660", TAG+="uaccess"
+# the camera: its port, the loopback module (from v4l2loopback-dkms, when installed) and the device it makes
+SUBSYSTEM=="virtio-ports", ATTR{name}=="io.bxos.try.camera", GROUP="video", MODE="0660", TAG+="uaccess", RUN+="/usr/bin/modprobe -bq v4l2loopback"
+KERNEL=="video42", SUBSYSTEM=="video4linux", GROUP="video", MODE="0660", TAG+="uaccess"

@@ -1,0 +1,112 @@
+/**
+ * The audio-devices bridge (user): keeps the host's sound devices ({ "type": "devices", outputs, inputs }) for `bxos-try audio` and the
+ * desktop (saved as $XDG_RUNTIME_DIR/bxos-try/audio-devices.json while the host is connected), and asks the host to switch device
+ * ({ "type": "use", kind, id }).
+ */
+class extends="bxtry.core.LocalBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.devices = { "outputs": [], "inputs": [] };
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return audio-devices.
+	 */
+	function name() { return "audio-devices"; }
+
+	/**
+	 * The local requests.
+	 *
+	 * @return list and use.
+	 */
+	function operations() { return { "list": "listDevices", "use": "useDevice" }; }
+
+	/**
+	 * Where the device list is saved for the desktop.
+	 *
+	 * @return runtimeDir()/audio-devices.json.
+	 */
+	function listFile() { return runtimeDir() & "/audio-devices.json"; }
+
+	/**
+	 * Keeps the host's device list.
+	 *
+	 * @param m The message.
+	 * @param payload Unused.
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) {
+		if ( arguments.m.type != "devices" ) return;
+		variables.devices = { "outputs": clean( arguments.m.outputs ?: [] ), "inputs": clean( arguments.m.inputs ?: [] ) };
+		variables.io.save( listFile(), jsonSerialize( variables.devices ) & chr( 10 ) );
+	}
+
+	/**
+	 * Forgets the devices when the host goes away.
+	 *
+	 * @return Nothing.
+	 */
+	function onClosed() {
+		variables.devices = { "outputs": [], "inputs": [] };
+		variables.io.remove( listFile() );
+	}
+
+	/**
+	 * Keeps only well-formed devices: at most 64, with a plain id and name of at most 128 characters.
+	 *
+	 * @param list The devices as sent.
+	 *
+	 * @return An array of { id, name, default }.
+	 */
+	function clean( list ) {
+		var out = [];
+		if ( !isArray( arguments.list ) ) return out;
+		var label = variables.checks.pattern( "label" );
+		for ( var d in arguments.list ) {
+			if ( !isStruct( d ) || out.len() >= 64 ) continue;
+			var id = variables.wire.text( d, "id", 128, label );
+			var name = variables.wire.text( d, "name", 128, label );
+			if ( isNull( id ) || isNull( name ) ) continue;
+			out.append( { "id": id, "name": name, "default": variables.wire.flag( d, "default" ) ?: false } );
+		}
+		return out;
+	}
+
+	/**
+	 * Request list: the devices.
+	 *
+	 * @param req The request.
+	 *
+	 * @return { ok, devices }.
+	 */
+	function listDevices( req ) { return reply( { "devices": variables.devices } ); }
+
+	/**
+	 * Request use: asks the host to switch to a device it listed.
+	 *
+	 * @param req { op: "use", kind: output|input, id }.
+	 *
+	 * @return The reply.
+	 */
+	function useDevice( req ) {
+		var kind = arguments.req.kind ?: "";
+		var id = arguments.req.id ?: "";
+		if ( kind != "output" && kind != "input" ) return refuse( "kind is output or input" );
+		for ( var d in variables.devices[ kind & "s" ] ) if ( d.id == id ) return deliver( "use", { "kind": kind, "id": id } );
+		return refuse( "the host has no " & kind & " with that id" );
+	}
+}

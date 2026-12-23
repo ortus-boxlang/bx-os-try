@@ -1,0 +1,93 @@
+/**
+ * A bridge that tells the host about this machine: it builds a snapshot, sends it when the host says hello, and sends it again every
+ * interval or when report() is called, but only when it changed. A subclass gives the message type, the snapshot and the interval.
+ *
+ *     class extends="bxtry.core.ReportBridge" {
+ *         function name() { return "awake"; }
+ *         function messageType() { return "awake"; }
+ *         function snapshot() { return { "on": inhibited() }; }
+ *     }
+ */
+abstract class extends="bxtry.core.BaseBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.last = "";
+		return this;
+	}
+
+	/**
+	 * The type of the message the snapshot goes in.
+	 *
+	 * @return For example status.
+	 */
+	abstract function messageType();
+
+	/**
+	 * What to tell the host now.
+	 *
+	 * @return The message fields.
+	 */
+	abstract function snapshot();
+
+	/**
+	 * How often to look for a change.
+	 *
+	 * @return Milliseconds (10 seconds unless overridden).
+	 */
+	function every() { return 10000; }
+
+	/**
+	 * The loop's tick interval: every().
+	 *
+	 * @return Milliseconds.
+	 */
+	function tickMs() { return every(); }
+
+	/**
+	 * Sends the snapshot to a host that just said hello.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() {
+		forget();
+		report();
+	}
+
+	/**
+	 * Looks for a change every interval.
+	 *
+	 * @return Nothing.
+	 */
+	function tick() { if ( isReady() ) report(); }
+
+	/**
+	 * Forgets what was sent, so the next report() sends.
+	 *
+	 * @return Nothing.
+	 */
+	function forget() { variables.last = ""; }
+
+	/**
+	 * Sends the snapshot when it differs from the last one sent.
+	 *
+	 * @return True when sent.
+	 */
+	function report() {
+		var data = snapshot();
+		var text = jsonSerialize( data );
+		if ( text == variables.last ) return false;
+		if ( !send( messageType(), data ) ) return false;
+		variables.last = text;
+		return true;
+	}
+}

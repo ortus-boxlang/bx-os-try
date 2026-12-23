@@ -1,0 +1,28 @@
+# bxos-try, the Try BxOS guest package (bx-os/docs/try/guest-package.md): only Try images install it. Its sources are in src/guest; the
+# binary is compiled by tools/build-guest.sh (the guest workflow) and put at dist/bxos-try-$CARCH before makepkg runs, or named with
+# BXOS_TRY_BINARY. The version is src/guest/VERSION.
+pkgname=bxos-try
+_root="$(cd "${startdir:-.}/../.." && pwd)"
+_version="$(tr -d '[:space:]' < "$_root/src/guest/VERSION")"
+pkgver="${_version%-*}"
+pkgrel="${_version##*-}"
+pkgdesc="Try BxOS guest side: host settings, clipboard, display, time zone, keyboard, battery, camera and more"
+arch=(x86_64 aarch64)
+url="https://github.com/ortus-boxlang/bx-os-try"
+license=(Apache-2.0)
+depends=(bash systemd util-linux btrfs-progs pacman wl-clipboard)
+optdepends=(
+	'v4l2loopback-dkms: the host camera as Host Camera'
+	'openssh: SSH into the machine when the app asks'
+)
+install=bxos-try.install
+options=(!strip !debug)
+
+package() {
+	local bin="${BXOS_TRY_BINARY:-$_root/dist/bxos-try-$CARCH}"
+	[[ -x "$bin" ]] || { echo "bxos-try: no binary at $bin (tools/build-guest.sh makes it)" >&2; return 1; }
+	install -Dm755 "$bin" "$pkgdir/usr/bin/bxos-try"
+	cp -a "$_root/packaging/bxos-try/files/usr" "$pkgdir/"
+	chmod -R u=rwX,go=rX "$pkgdir/usr/lib"
+	chmod 755 "$pkgdir"/usr/lib/bxos-try/*
+}

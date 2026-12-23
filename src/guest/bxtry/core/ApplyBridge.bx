@@ -1,0 +1,74 @@
+/**
+ * A bridge that applies a setting the host sends: one message type, its fields checked by read(), then apply(). A message that fails
+ * the check is dropped (result invalid). lastResult() tells what happened to the last one, for tests and logs.
+ *
+ *     class extends="bxtry.core.ApplyBridge" {
+ *         function name() { return "timezone"; }
+ *         function accepts() { return "zone"; }
+ *         function read( m ) { return variables.checks.isZone( m.zone ?: "" ) ? { zone: m.zone } : null; }
+ *         function apply( value ) { return new bxtry.models.timezone.TimezoneFollow( variables.io ).apply( value.zone ); }
+ *     }
+ */
+abstract class extends="bxtry.core.BaseBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.result = "";
+		return this;
+	}
+
+	/**
+	 * The message type this bridge applies.
+	 *
+	 * @return For example zone.
+	 */
+	abstract function accepts();
+
+	/**
+	 * Checks a message and takes out the setting.
+	 *
+	 * @param m The message.
+	 *
+	 * @return The setting as a struct, or null when the message breaks a rule.
+	 */
+	abstract function read( m );
+
+	/**
+	 * Applies a checked setting.
+	 *
+	 * @param value The struct read() returned.
+	 *
+	 * @return A result word for lastResult(), for example set.
+	 */
+	abstract function apply( value );
+
+	/**
+	 * Reads and applies the accepted message type; other types are ignored.
+	 *
+	 * @param m The message.
+	 * @param payload Unused (apply bridges take no payloads).
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) {
+		if ( arguments.m.type != accepts() ) return;
+		var value = read( arguments.m );
+		variables.result = isNull( value ) ? "invalid" : apply( value );
+	}
+
+	/**
+	 * What happened to the last accepted message.
+	 *
+	 * @return The result word, invalid, or "" before the first.
+	 */
+	function lastResult() { return variables.result; }
+}

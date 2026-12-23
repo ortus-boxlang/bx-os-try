@@ -1,0 +1,73 @@
+/**
+ * A bridge that also serves commands on this machine: it listens on $XDG_RUNTIME_DIR/bxos-try/NAME.sock and answers one JSON request
+ * per connection (bxtry.models.bridges.BridgeClient is the other end). Each request names an op; operations() maps op names to methods
+ * that take the request and return a reply built with reply() or refuse().
+ *
+ *     class extends="bxtry.core.LocalBridge" {
+ *         function name() { return "open"; }
+ *         function operations() { return { "open": "openTarget" }; }
+ *         function openTarget( req ) { return deliver( "open", { url: req.target } ); }
+ *     }
+ */
+abstract class extends="bxtry.core.BaseBridge" {
+
+	/**
+	 * The requests this bridge answers.
+	 *
+	 * @return A struct: op name to the name of the method that answers it.
+	 */
+	abstract function operations();
+
+	/**
+	 * The local socket.
+	 *
+	 * @return runtimeDir()/NAME.sock.
+	 */
+	function localPath() { return runtimeDir() & "/" & name() & ".sock"; }
+
+	/**
+	 * Routes a request to its method.
+	 *
+	 * @param req The request.
+	 *
+	 * @return The reply.
+	 */
+	function local( req ) {
+		var ops = operations();
+		var op = arguments.req.op ?: "";
+		if ( !isSimpleValue( op ) || !ops.keyExists( op ) ) return refuse( "unknown request" );
+		return invoke( this, ops[ op ], [ arguments.req ] );
+	}
+
+	/**
+	 * A successful reply.
+	 *
+	 * @param data Fields to add.
+	 *
+	 * @return { ok: true, ... }.
+	 */
+	function reply( data = {} ) {
+		var r = { "ok": true };
+		r.append( arguments.data );
+		return r;
+	}
+
+	/**
+	 * A refusal.
+	 *
+	 * @param error Why, for people.
+	 *
+	 * @return { ok: false, error }.
+	 */
+	function refuse( error ) { return { "ok": false, "error": arguments.error }; }
+
+	/**
+	 * Sends a message to the host for a request.
+	 *
+	 * @param type The message type.
+	 * @param data The fields.
+	 *
+	 * @return reply(), or a refusal when the host is not connected.
+	 */
+	function deliver( type, data ) { return send( arguments.type, arguments.data ) ? reply() : refuse( "the host is not connected" ); }
+}

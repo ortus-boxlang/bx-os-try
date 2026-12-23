@@ -1,0 +1,213 @@
+/**
+ * One virtio-serial port to the host: opens it, says hello, agrees on a version, and turns what arrives into checked messages.
+ * Messages from the host before its hello, or with another version, are dropped. A message with `bytes` is delivered with its payload
+ * once all of it is there; a payload larger than the bridge allows closes the port (the stream cannot be read past it).
+ */
+class {
+
+	/**
+	 * Creates the port, closed until connect().
+	 *
+	 * @param io The Io (or a fake).
+	 * @param name The port name, for example clipboard.
+	 * @param path The device, or unix:PATH.
+	 * @param pkg This package's version, sent in hello.
+	 *
+	 * @return The port.
+	 */
+	function init( io, name, path, pkg ) {
+		variables.io = arguments.io;
+		variables.name = arguments.name;
+		variables.path = arguments.path;
+		variables.pkg = arguments.pkg;
+		variables.wire = new bxtry.util.Wire();
+		variables.fd = -1;
+		variables.version = 0;
+		variables.host = {};
+		variables.pending = {};
+		variables.bad = 0;
+		return this;
+	}
+
+	/**
+	 * The port's descriptor.
+	 *
+	 * @return The descriptor, or -1 while closed.
+	 */
+	function fd() { return variables.fd; }
+
+	/**
+	 * Whether the port is open.
+	 *
+	 * @return true while the port is open.
+	 */
+	function isOpen() { return variables.fd >= 0; }
+
+	/**
+	 * The protocol version agreed with the host.
+	 *
+	 * @return The agreed version, 0 until the host's hello (or when there is none in common).
+	 */
+	function version() { return variables.version; }
+
+	/**
+	 * The host's hello.
+	 *
+	 * @return The host's hello message, empty until it came.
+	 */
+	function host() { return variables.host; }
+
+	/**
+	 * The count of malformed lines.
+	 *
+	 * @return How many lines were dropped as malformed since the port opened.
+	 */
+	function bad() { return variables.bad; }
+
+	/**
+	 * Where the port is.
+	 *
+	 * @return The port's path.
+	 */
+	function path() { return variables.path; }
+
+	/**
+	 * Opens the port and sends hello.
+	 *
+	 * @return true when open.
+	 */
+	function connect() {
+		if ( variables.fd >= 0 ) return true;
+		try {
+			variables.fd = variables.io.open( variables.path );
+		} catch ( any e ) {
+			variables.fd = -1;
+			return false;
+		}
+		variables.version = 0;
+		variables.host = {};
+		variables.pending = {};
+		variables.bad = 0;
+		try {
+			variables.io.write( variables.fd, variables.wire.hello( variables.name, variables.pkg ) );
+		} catch ( any e ) {
+			drop();
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Closes the port; the next connect starts over with hello.
+	 *
+	 * @return Nothing.
+	 */
+	function drop() {
+		if ( variables.fd >= 0 ) variables.io.close( variables.fd );
+		variables.fd = -1;
+		variables.version = 0;
+		variables.pending = {};
+	}
+
+	/**
+	 * Sends a message, and its payload when there is one.
+	 *
+	 * @param type The message type.
+	 * @param data More fields.
+	 * @param payload Text or binary sent right after the line; its length goes in `bytes`.
+	 *
+	 * @return true when sent; false before the version is agreed, or when the write failed (the port is then closed).
+	 */
+	function send( type, data = {}, payload = "" ) {
+		if ( variables.fd < 0 || variables.version == 0 ) return false;
+		var d = duplicate( arguments.data );
+		var size = isBinary( arguments.payload ) ? len( arguments.payload ) : len( toString( arguments.payload ) );
+		if ( size > 0 ) d[ "bytes" ] = size;
+		try {
+			variables.io.write( variables.fd, variables.wire.encode( variables.version, arguments.type, d ) );
+			if ( size > 0 ) variables.io.write( variables.fd, arguments.payload );
+		} catch ( any e ) {
+			drop();
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Reads what arrived.
+	 *
+	 * @param handler The bridge: its limit( message ) gives the largest payload allowed for a message with `bytes` (0 refuses it), and its
+	 *                sink( message ) a descriptor to move the payload to without reading it, or 0 to read it. "" allows no payloads.
+	 *
+	 * @return { closed, messages }: messages is an array of { message, payload, moved }; closed is true when the host went away or broke the framing.
+	 */
+	function pump( handler = "" ) {
+		var out = [];
+		if ( variables.fd < 0 ) return { closed: true, messages: out };
+		var n = variables.io.fill( variables.fd );
+		var ended = n == 0;
+		while ( variables.fd >= 0 ) {
+			if ( !variables.pending.isEmpty() ) {
+				var m = variables.pending;
+				var target = isSimpleValue( arguments.handler ) ? 0 : arguments.handler.sink( m );
+				if ( target > 0 ) {
+					if ( !variables.io.move( variables.fd, target, m.bytes ) ) break;
+					out.append( { message: m, payload: "", moved: true } );
+				} else {
+					var p = variables.io.bytes( variables.fd, m.bytes );
+					if ( isNull( p ) ) break;
+					out.append( { message: m, payload: p, moved: false } );
+				}
+				variables.pending = {};
+				continue;
+			}
+			var l = "";
+			try {
+				l = variables.io.line( variables.fd );
+			} catch ( any e ) {
+				drop();
+				return { closed: true, messages: out };
+			}
+			if ( isNull( l ) ) break;
+			var d = variables.wire.decode( l );
+			if ( !d.ok ) {
+				variables.bad++;
+				continue;
+			}
+			var msg = d.message;
+			if ( msg.type == "hello" ) {
+				variables.host = msg;
+				variables.version = variables.wire.agree( variables.name, msg );
+				out.append( { message: msg, payload: "", moved: false } );
+				continue;
+			}
+			var has = msg.keyExists( "bytes" );
+			if ( variables.version == 0 || msg.v != variables.version ) {
+				// a payload of a message we cannot read cannot be skipped safely
+				if ( has ) {
+					drop();
+					return { closed: true, messages: out };
+				}
+				continue;
+			}
+			if ( has ) {
+				var size = variables.wire.whole( msg, "bytes", 0, isSimpleValue( arguments.handler ) ? 0 : arguments.handler.limit( msg ) );
+				if ( isNull( size ) ) {
+					drop();
+					return { closed: true, messages: out };
+				}
+				msg.bytes = size;
+				if ( size > 0 ) {
+					variables.pending = msg;
+					continue;
+				}
+			}
+			out.append( { message: msg, payload: "", moved: false } );
+		}
+		if ( ended ) {
+			drop();
+			return { closed: true, messages: out };
+		}
+		return { closed: false, messages: out };
+	}
+}

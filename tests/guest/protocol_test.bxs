@@ -1,0 +1,114 @@
+// bxos-try protocol: Wire (lines, hello, versions, field checks), Port (framing, bad input) and the Bridge loop, against a fake host.
+// Run: cd src/guest && matchbox ../../tests/guest/protocol_test.bxs
+testkit = new lib.Check( "bxos-try protocol" );
+nl = chr( 10 );
+wire = new bxtry.util.Wire();
+
+// ---- Wire ----
+line = wire.encode( 1, "text", { text: "hi" } );
+testkit.check( "encode ends with a newline", right( line, 1 ) == nl );
+m = jsonDeserialize( trim( line ) );
+testkit.check( "encode carries v and type", m.v == 1 && m.type == "text" && m.text == "hi" );
+testkit.check( "decode a good line", wire.decode( '{"v":1,"type":"zone","zone":"UTC"}' ).ok );
+testkit.check( "decode refuses text that is not JSON", !wire.decode( "hello" ).ok );
+testkit.check( "decode refuses an array", !wire.decode( "[1,2]" ).ok );
+testkit.check( "decode refuses a missing version", !wire.decode( '{"type":"x"}' ).ok );
+testkit.check( "decode refuses version 0 and 1.5", !wire.decode( '{"v":0,"type":"x"}' ).ok && !wire.decode( '{"v":1.5,"type":"x"}' ).ok );
+testkit.check( "decode refuses a bad type", !wire.decode( '{"v":1,"type":"Bad Type!"}' ).ok );
+testkit.check( "decode keeps unknown fields", wire.decode( '{"v":1,"type":"x","future":[1]}' ).message.keyExists( "future" ) );
+big = repeatString( "a", 1048576 );
+testkit.check( "decode refuses a line over 1 MiB", !wire.decode( big ).ok );
+threw = false;
+try { wire.encode( 1, "text", { text: big } ); } catch ( any e ) { threw = true; }
+testkit.check( "encode refuses a message over 1 MiB", threw );
+h = jsonDeserialize( trim( wire.hello( "clipboard", "1.0.0-1" ) ) );
+testkit.check( "hello says guest, the package and this port's versions", h.type == "hello" && h.side == "guest" && h.package == "1.0.0-1" && h.protocols.clipboard[ 1 ] == 1 );
+testkit.check( "agree picks the highest common version", wire.agree( "status", { protocols: { status: [ 1, 2, 3 ] } } ) == 1 );
+testkit.check( "agree gives 0 with nothing in common", wire.agree( "status", { protocols: { status: [ 7 ] } } ) == 0 );
+testkit.check( "agree gives 0 for a port the host does not list", wire.agree( "camera", { protocols: { status: [ 1 ] } } ) == 0 );
+testkit.check( "agree gives 0 for junk", wire.agree( "status", { protocols: "x" } ) == 0 && wire.agree( "status", {} ) == 0 );
+msg = { s: "Europe/Paris", n: 5, f: true, big: repeatString( "x", 20 ), num: "7" };
+testkit.check( "text with a pattern", wire.text( msg, "s", 64, "[A-Za-z_/+-]+" ) == "Europe/Paris" );
+testkit.check( "text too long is null", isNull( wire.text( msg, "big", 10 ) ) );
+testkit.check( "text not matching is null", isNull( wire.text( msg, "s", 64, "[0-9]+" ) ) );
+testkit.check( "text missing is null", isNull( wire.text( msg, "nope" ) ) );
+testkit.check( "whole in range", wire.whole( msg, "n", 0, 10 ) == 5 );
+testkit.check( "whole out of range is null", isNull( wire.whole( msg, "n", 6, 10 ) ) );
+testkit.check( "flag", wire.flag( msg, "f" ) == true );
+testkit.check( "flag refuses a number", isNull( wire.flag( msg, "n" ) ) );
+
+// ---- Port ----
+io = new lib.FakeIo();
+port = new bxtry.util.Port( io, "clipboard", "unix:/fake", "1.0.0-1" );
+testkit.check( "connect opens and says hello", port.connect() && io.types( port.fd() )[ 1 ] == "hello" );
+fd = port.fd();
+handler = new lib.Handler( 100 );
+testkit.check( "send waits for the host's hello", !port.send( "text", { text: "x" } ) );
+io.push( fd, '{"v":1,"type":"text","text":"early"}' & nl );
+r = port.pump( handler );
+testkit.check( "a message before hello is dropped", r.messages.len() == 0 && !r.closed );
+io.push( fd, '{"v":1,"type":"hello","side":"host","protocols":{"clipboard":[1,2]}}' & nl & 'junk' & nl & '{"v":1,"type":"text","text":"one"}' & nl & '{"v":2,"type":"text","text":"other version"}' & nl );
+r = port.pump( handler );
+testkit.check( "hello agrees on version 1", port.version() == 1 );
+testkit.check( "junk is counted and skipped", port.bad() == 1 );
+testkit.check( "the good message arrives, the other version does not", r.messages.len() == 2 && r.messages[ 2 ].message.text == "one" );
+testkit.check( "send works after hello", port.send( "text", { text: "back" } ) && io.messages( fd ).last().text == "back" );
+io.clear( fd );
+port.send( "image", { mime: "image/png" }, "PNGDATA" );
+testkit.check( "send with a payload adds bytes and writes it after the line", io.messages( fd )[ 1 ].bytes == 7 && io.raw( fd ) contains nl & "PNGDATA" );
+// a framed message whose payload arrives in two pieces
+io.push( fd, '{"v":1,"type":"image","bytes":10}' & nl & "01234" );
+r = port.pump( handler );
+testkit.check( "half a payload waits", r.messages.len() == 0 );
+io.push( fd, "56789" & '{"v":1,"type":"text","text":"after"}' & nl );
+r = port.pump( handler );
+testkit.check( "the whole payload arrives, then the next message", r.messages.len() == 2 && r.messages[ 1 ].payload == "0123456789" && r.messages[ 2 ].message.text == "after" );
+io.push( fd, '{"v":1,"type":"image","bytes":101}' & nl );
+r = port.pump( handler );
+testkit.check( "a payload over the limit closes the port", r.closed && !port.isOpen() && io.isClosed( fd ) );
+testkit.check( "connect again sends a new hello", port.connect() && port.version() == 0 && io.types( port.fd() )[ 1 ] == "hello" );
+fd = port.fd();
+io.push( fd, '{"v":1,"type":"hello","protocols":{"clipboard":[1]}}' & nl & '{"v":1,"type":"text","bytes":"lots"}' & nl );
+r = port.pump( handler );
+testkit.check( "bytes that are not a number close the port", r.closed );
+port.connect();
+fd = port.fd();
+io.hangup( fd );
+r = port.pump( handler );
+testkit.check( "the host hanging up closes the port", r.closed && !port.isOpen() );
+io.refuse( "unix:/fake" );
+testkit.check( "connect fails while the port cannot open", !port.connect() );
+io.allow( "unix:/fake" );
+
+// a sink: the payload goes to another descriptor unread (the camera)
+port.connect();
+fd = port.fd();
+sinkFd = io.make( "camera" );
+handler.sinkTo = sinkFd;
+io.push( fd, '{"v":1,"type":"hello","protocols":{"clipboard":[1]}}' & nl & '{"v":1,"type":"frame","bytes":6}' & nl & "FRAME!" );
+r = port.pump( handler );
+testkit.check( "a sunk payload is moved, not delivered", r.messages.len() == 2 && r.messages[ 2 ].moved && io.raw( sinkFd ) == "FRAME!" );
+
+// ---- Bridge loop ----
+io = new lib.FakeIo();
+b = new lib.EchoBridge( io, "unix:/fake", "1.0.0-1" );
+b.run( 1 );
+fd = b.port().fd();
+testkit.check( "the loop opens the port and says hello", io.types( fd )[ 1 ] == "hello" && !b.isReady() );
+io.push( fd, '{"v":1,"type":"hello","protocols":{"clipboard":[1]}}' & nl & '{"v":1,"type":"ping","n":3}' & nl );
+b.run( 1 );
+testkit.check( "onReady runs once the version is agreed", b.readyCount == 1 );
+testkit.check( "onMessage gets the host's messages", b.got.len() == 1 && b.got[ 1 ].n == 3 );
+testkit.check( "the bridge can answer", io.types( fd ).last() == "pong" );
+io.hangup( fd );
+b.run( 1 );
+testkit.check( "onClosed runs when the host goes", b.closedCount == 1 && !b.isReady() );
+b.run( 1 );
+testkit.check( "the loop opens the port again", b.port().isOpen() && b.port().fd() != fd );
+io.refuse( "unix:/fake" );
+io.hangup( b.port().fd() );
+b.run( 1 );
+before = io.ticks();
+b.run( 1 );
+testkit.check( "while the port cannot open, the loop waits a second between tries", io.ticks() - before >= 1000 );
+testkit.done();

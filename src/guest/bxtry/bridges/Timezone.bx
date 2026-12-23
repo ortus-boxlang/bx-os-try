@@ -1,0 +1,57 @@
+/**
+ * The timezone bridge (system): sets the time zone the host sends ({ "type": "zone", "zone": "Europe/Madrid" }) unless following is
+ * off (`bxos-try timezone follow off`). See bxtry.models.timezone.TimezoneFollow.
+ */
+class extends="bxtry.core.ApplyBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The bxtry.util.Io.
+	 * @param path The port, or "".
+	 * @param pkg This package's version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		variables.follow = new bxtry.models.timezone.TimezoneFollow( arguments.io );
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return timezone.
+	 */
+	function name() { return "timezone"; }
+
+	/**
+	 * The message type.
+	 *
+	 * @return zone.
+	 */
+	function accepts() { return "zone"; }
+
+	/**
+	 * Takes the zone out of a message.
+	 *
+	 * @param m The message.
+	 *
+	 * @return { zone }, or null when it is not a zone name.
+	 */
+	function read( m ) {
+		var zone = variables.wire.text( arguments.m, "zone", 64, variables.checks.pattern( "zone" ) );
+		if ( isNull( zone ) || !variables.checks.isZone( zone ) ) return null;
+		return { "zone": zone };
+	}
+
+	/**
+	 * Sets the zone.
+	 *
+	 * @param value { zone }.
+	 *
+	 * @return set, same, off or invalid.
+	 */
+	function apply( value ) { return variables.follow.apply( arguments.value.zone ); }
+}

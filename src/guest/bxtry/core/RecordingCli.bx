@@ -1,0 +1,48 @@
+/**
+ * A Cli for tests: keeps every line instead of printing it. Hand it to Entry.route() or a command and read this.lines.
+ */
+class extends="bxtry.util.Cli" {
+
+	/**
+	 * Creates the recorder.
+	 *
+	 * @param version The version the envelope shows.
+	 *
+	 * @return The RecordingCli.
+	 */
+	function init( version = "test" ) {
+		super.init( arguments.version );
+		this.lines = [];
+		return this;
+	}
+
+	/**
+	 * Keeps a line.
+	 *
+	 * @param line The line.
+	 *
+	 * @return Nothing.
+	 */
+	function emit( line ) { this.lines.append( arguments.line ); }
+
+	/**
+	 * Forgets the lines kept so far.
+	 *
+	 * @return This recorder.
+	 */
+	function clear() {
+		this.lines = [];
+		return this;
+	}
+
+	/**
+	 * The data of the last JSON envelope printed.
+	 *
+	 * @return The data struct, or {} when the last line is not an envelope.
+	 */
+	function lastData() {
+		if ( !this.lines.len() || !isJSON( this.lines.last() ) ) return {};
+		var e = jsonDeserialize( this.lines.last() );
+		return isStruct( e ) ? ( e.data ?: {} ) : {};
+	}
+}

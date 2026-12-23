@@ -1,0 +1,85 @@
+/**
+ * The base of every command class under bxtry.commands, as in bxos (bxos.core.BaseCommand). A command describes itself in describe()
+ * and handles one verb in run( input ); it stays thin and hands the work to a model. execute() checks the input, calls run() and turns a
+ * thrown BxTry.Usage, BxTry.Precondition or any other error into the exit code.
+ *
+ *     class extends="bxtry.core.BaseCommand" {
+ *         function describe() { return { summary: "Prints the version.", mutates: false, examples: [ "bxos-try version" ] }; }
+ *         function run( input ) { return variables.out.say( "ok", { version: variables.cli.version() }, input.isJson(), [ "bxos-try 1.0.0-1" ] ); }
+ *     }
+ */
+class {
+
+	/**
+	 * Creates the command.
+	 *
+	 * @param cli The bxtry.util.Cli of this run.
+	 * @param path The command words, for example "host get".
+	 * @param io The bxtry.util.Io handed to models; "" makes the real one.
+	 *
+	 * @return The command.
+	 */
+	function init( cli = "", path = "", io = "" ) {
+		variables.cli = arguments.cli;
+		variables.path = arguments.path;
+		variables.io = isSimpleValue( arguments.io ) ? new bxtry.util.Io() : arguments.io;
+		variables.out = isSimpleValue( arguments.cli ) ? "" : arguments.cli.scoped( arguments.path );
+		return this;
+	}
+
+	/**
+	 * Describes the command for help and input checking. tools/gen_commands.bxs reads it into the generated CommandIndex.
+	 *
+	 * @return A struct: summary, mutates, arguments, flags, examples (see bxtry.core.CommandSchema).
+	 */
+	function describe() { return {}; }
+
+	/**
+	 * Runs the command. Every command overrides it.
+	 *
+	 * @param input The checked bxtry.core.CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) { return variables.out.failed( "command has no run()", input.isJson() ); }
+
+	/**
+	 * Prints what a model recorded (bxtry.core.Outcome).
+	 *
+	 * @param result A struct from Outcome.say() or Outcome.fail().
+	 * @param input The input, for --json.
+	 *
+	 * @return The exit code.
+	 */
+	function show( result, input ) {
+		if ( arguments.result.call == "fail" ) return variables.out.fail( arguments.result.code, arguments.result.message, arguments.input.isJson() );
+		return variables.out.say( arguments.result.code, arguments.result.data, arguments.input.isJson(), arguments.result.lines, arguments.result.dry );
+	}
+
+	/**
+	 * The usage line, built from describe().
+	 *
+	 * @return For example "Usage: bxos-try host get KEY".
+	 */
+	function usageLine() { return bxtry.core.CommandSchema::usage( variables.path, describe() ); }
+
+	/**
+	 * Checks the input, runs the command and turns errors into exit codes. The router calls this, never run() directly.
+	 *
+	 * @param input The bxtry.core.CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function execute( input ) {
+		var code = 6;
+		try {
+			if ( len( input.problem() ) ) code = variables.out.usage( input.problem() & ". " & usageLine(), input.isJson() );
+			else code = run( input );
+		} catch ( any e ) {
+			if ( e.type == "BxTry.Usage" ) code = variables.out.usage( e.message, input.isJson() );
+			else if ( e.type == "BxTry.Precondition" ) code = variables.out.precondition( e.message, input.isJson() );
+			else code = variables.out.failed( e.message, input.isJson() );
+		}
+		return code;
+	}
+}

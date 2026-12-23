@@ -1,0 +1,19 @@
+[Unit]
+Description=Try BxOS: read the host's settings for this boot
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionVirtualization=vm
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=bxos-first-boot.service display-manager.service sysinit.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ImportCredential=bxostry.host
+RuntimeDirectory=bxos-try
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/bxos-try host
+
+[Install]
+WantedBy=sysinit.target

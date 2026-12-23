@@ -1,0 +1,28 @@
+/**
+ * `bxos-try status`: The status report: versions, image, kernel, the last package install, the desktop and the ports.
+ * A thin handler over bxtry.models.status.StatusReport.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Shows versions, image, kernel, the last package install, the desktop and the ports.", mutates: false, examples: [ "bxos-try status", "bxos-try status --json" ] };
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var model = new bxtry.models.status.StatusReport( variables.io );
+		var r = model.report();
+		return variables.out.say( "ok", r, input.isJson(), model.lines( r ) );
+	}
+}

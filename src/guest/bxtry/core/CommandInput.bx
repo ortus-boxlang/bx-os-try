@@ -1,0 +1,190 @@
+/**
+ * What the user typed for one command run: the words after the command path, the options and the flags, bound to the arguments the
+ * command declares in describe(). Built by BaseCommand and handed to run( input ).
+ */
+class {
+
+	/**
+	 * Creates the input.
+	 *
+	 * @param positionals The words after the command path, in order.
+	 * @param options The options from CLIGetArgs (a struct: name to value, true for a bare flag).
+	 * @param declared The arguments the command declares: an array of { name, required, choices, default }.
+	 * @param rest The raw words and options typed after the command path, exactly as typed (only filled for a command that describes itself with passthrough: true).
+	 *
+	 * @return The input.
+	 */
+	function init( positionals = [], options = {}, declared = [], rest = [] ) {
+		variables.rest = arguments.rest;
+		variables.positionals = arguments.positionals;
+		variables.options = arguments.options;
+		variables.declared = arguments.declared;
+		variables.bound = {};
+		variables.problem = "";
+		bind();
+		return this;
+	}
+
+	/**
+	 * Gives each declared argument its word. An optional argument with choices takes a word only when the word is one of its choices;
+	 * an optional argument without choices is skipped when the words left are needed by the required arguments after it.
+	 *
+	 * @return Nothing. Sets the bound values, or the problem text when a required argument is missing or a word is not a choice.
+	 */
+	function bind() {
+		var at = 1;
+		var count = variables.positionals.len();
+		for ( var i = 1; i <= variables.declared.len(); i++ ) {
+			var a = variables.declared[ i ];
+			var left = count - at + 1;
+			var requiredAfter = 0;
+			for ( var j = i + 1; j <= variables.declared.len(); j++ ) if ( variables.declared[ j ].required ?: false ) requiredAfter++;
+			if ( a.variadic ?: false ) {
+				if ( left > 0 ) { variables.bound[ a.name ] = variables.positionals.slice( at ); at = count + 1; }
+				else if ( a.required ?: false ) { variables.problem = "missing " & a.name; return; }
+				continue;
+			}
+			var word = left > 0 ? variables.positionals[ at ] : "";
+			var hasChoices = structKeyExists( a, "choices" ) && a.choices.len();
+			var wanted = ( a.required ?: false ) || ( left > requiredAfter && ( !hasChoices || arrayFind( a.choices, word ) ) );
+			if ( wanted && left > 0 ) {
+				if ( hasChoices && !arrayFind( a.choices, word ) ) {
+					variables.problem = a.name & " must be one of " & a.choices.toList( ", " ) & " (got " & word & ")";
+					return;
+				}
+				variables.bound[ a.name ] = word;
+				at++;
+			} else if ( a.required ?: false ) {
+				variables.problem = "missing " & a.name;
+				return;
+			} else if ( structKeyExists( a, "default" ) ) {
+				variables.bound[ a.name ] = a.default;
+			}
+		}
+		if ( at <= count ) variables.problem = "unexpected " & variables.positionals[ at ];
+	}
+
+	/**
+	 * The text of what is wrong with the input, or an empty string when it is fine.
+	 *
+	 * @return The problem text.
+	 */
+	function problem() { return variables.problem; }
+
+	/**
+	 * A variadic argument as an array.
+	 *
+	 * @param name The argument name from describe().
+	 *
+	 * @return The words as an array (empty when none were given).
+	 */
+	function list( name ) {
+		var value = variables.bound[ arguments.name ] ?: [];
+		return isArray( value ) ? value : [ value ];
+	}
+
+	/**
+	 * An argument as a whole number.
+	 *
+	 * @param name The argument name from describe().
+	 * @param fallback Returned when the argument is missing or not a number.
+	 *
+	 * @return The integer.
+	 */
+	function integer( name, fallback = 0 ) {
+		var value = variables.bound[ arguments.name ] ?: "";
+		return isNumeric( value ) ? int( value ) : arguments.fallback;
+	}
+
+	/**
+	 * One declared argument.
+	 *
+	 * @param name The argument name from describe().
+	 * @param fallback What to return when the argument was not given and has no default.
+	 *
+	 * @return The word, the declared default, or the fallback.
+	 */
+	function argument( name, fallback = "" ) { return variables.bound[ arguments.name ] ?: arguments.fallback; }
+
+	/**
+	 * One option typed as --name=value.
+	 *
+	 * @param name The option name without dashes.
+	 * @param fallback What to return when the option was not given.
+	 *
+	 * @return The value (true for a bare flag), or the fallback.
+	 */
+	function option( name, fallback = "" ) { return variables.options[ arguments.name ] ?: arguments.fallback; }
+
+	/**
+	 * Tells whether a flag is on. A flag typed as --no-NAME reads as off.
+	 *
+	 * @param name The flag name without dashes.
+	 *
+	 * @return True when the flag is present and not false.
+	 */
+	function flag( name ) { return structKeyExists( variables.options, arguments.name ) && variables.options[ arguments.name ] != false; }
+
+	/**
+	 * Tells whether --yes was typed.
+	 *
+	 * @return True when the change should be applied.
+	 */
+	function isYes() { return flag( "yes" ); }
+
+	/**
+	 * Tells whether --dry-run was typed.
+	 *
+	 * @return True when nothing should be changed.
+	 */
+	function isDryRun() { return flag( "dry-run" ); }
+
+	/**
+	 * Tells whether --json was typed.
+	 *
+	 * @return True when the output is the JSON envelope.
+	 */
+	function isJson() { return flag( "json" ); }
+
+	/**
+	 * Tells whether an option was typed, whatever its value.
+	 *
+	 * @param name The option name without dashes.
+	 *
+	 * @return True when the option is present (also as --no-NAME).
+	 */
+	function hasOption( name ) { return structKeyExists( variables.options, arguments.name ); }
+
+	/**
+	 * The raw words and options typed after the command path, exactly as typed: flags with their own spelling, repeated options and `--`.
+	 * Only filled for a command with passthrough: true in describe(), which hands what follows to another program.
+	 *
+	 * @return An array of strings.
+	 */
+	function rest() { return variables.rest; }
+
+	/**
+	 * The raw words before the first `--` (all of them when there is none).
+	 *
+	 * @return An array of strings.
+	 */
+	function beforeDashes() {
+		var at = arrayFind( variables.rest, "--" );
+		var words = [];
+		for ( var i = 1; i <= ( at ? at - 1 : variables.rest.len() ); i++ ) words.append( variables.rest[ i ] );
+		return words;
+	}
+
+	/**
+	 * The raw words after the first `--` (none when there is no `--`): the program and its arguments.
+	 *
+	 * @return An array of strings.
+	 */
+	function afterDashes() {
+		var at = arrayFind( variables.rest, "--" );
+		if ( !at ) return [];
+		var words = [];
+		for ( var i = at + 1; i <= variables.rest.len(); i++ ) words.append( variables.rest[ i ] );
+		return words;
+	}
+}

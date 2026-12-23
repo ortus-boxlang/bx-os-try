@@ -1,0 +1,133 @@
+/**
+ * The base of every model under bxtry.models, as in bxos (bxos.core.BaseModel). A model holds the logic of one feature, can be used by
+ * any command, bridge or other model, and never prints or exits: it returns data, or throws BxTry.Usage (bad input, exit 2) or
+ * BxTry.Precondition (the machine is not ready, exit 4). Every system call goes through variables.io (bxtry.util.Io), so a test hands
+ * in a fake.
+ *
+ *     class extends="bxtry.core.BaseModel" {
+ *         function report() { return readJson( "/usr/lib/bxos/full-os.json" ); }
+ *     }
+ */
+class {
+
+	/**
+	 * Creates the model.
+	 *
+	 * @param io The bxtry.util.Io; "" makes the real one.
+	 *
+	 * @return The model.
+	 */
+	function init( io = "" ) {
+		variables.io = isSimpleValue( arguments.io ) ? new bxtry.util.Io() : arguments.io;
+		return this;
+	}
+
+	/**
+	 * The Io this model uses.
+	 *
+	 * @return The bxtry.util.Io.
+	 */
+	function io() { return variables.io; }
+
+	/**
+	 * Throws a usage error: the input is wrong (exit 2).
+	 *
+	 * @param message What is wrong, in a sentence for people.
+	 *
+	 * @return Nothing; it always throws.
+	 */
+	function usageError( message ) { throw( type = "BxTry.Usage", message = arguments.message ); }
+
+	/**
+	 * Throws a precondition error: the input is fine but the machine cannot do it now (exit 4).
+	 *
+	 * @param message What is missing, in a sentence for people.
+	 *
+	 * @return Nothing; it always throws.
+	 */
+	function preconditionError( message ) { throw( type = "BxTry.Precondition", message = arguments.message ); }
+
+	/**
+	 * Records a result for the command to print.
+	 *
+	 * @param code The exit code name.
+	 * @param data The data for --json.
+	 * @param lines The lines for people.
+	 * @param dry True for a dry run.
+	 *
+	 * @return An Outcome result.
+	 */
+	function say( code, data, lines = [], dry = false ) { return outcome().say( arguments.code, arguments.data, arguments.lines, arguments.dry ); }
+
+	/**
+	 * Records an error for the command to print.
+	 *
+	 * @param code The exit code name.
+	 * @param message The message.
+	 *
+	 * @return An Outcome result.
+	 */
+	function fail( code, message ) { return outcome().fail( arguments.code, arguments.message ); }
+
+	/**
+	 * The Outcome recorder, made on first use.
+	 *
+	 * @return The bxtry.core.Outcome.
+	 */
+	function outcome() {
+		if ( !structKeyExists( variables, "recorder" ) ) variables.recorder = new bxtry.core.Outcome();
+		return variables.recorder;
+	}
+
+	/**
+	 * Reads a JSON file that holds an object.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The struct, or {} when the file is missing or is not a JSON object.
+	 */
+	function readJson( path ) {
+		var t = variables.io.read( arguments.path );
+		if ( !isJSON( t ) ) return {};
+		var v = jsonDeserialize( t );
+		return isStruct( v ) ? v : {};
+	}
+
+	/**
+	 * Writes a value as JSON, all at once (a temporary file, then a rename).
+	 *
+	 * @param path The file.
+	 * @param value The value.
+	 *
+	 * @return The value.
+	 */
+	function saveJson( path, value ) {
+		variables.io.save( arguments.path, jsonSerialize( arguments.value ) & chr( 10 ) );
+		return arguments.value;
+	}
+
+	/**
+	 * Runs a program and returns its trimmed output when it succeeds.
+	 *
+	 * @param argv The program and its arguments.
+	 * @param timeout Seconds before it is stopped.
+	 *
+	 * @return The output, or "" when the program failed.
+	 */
+	function output( argv, timeout = 10 ) {
+		var r = variables.io.exec( arguments.argv, arguments.timeout );
+		return r.exitCode == 0 ? trim( r.output ) : "";
+	}
+
+	/**
+	 * The version of an installed package (pacman -Q).
+	 *
+	 * @param name The package.
+	 *
+	 * @return The version, or "" when it is not installed.
+	 */
+	function packageVersion( name ) {
+		var parts = listToArray( output( [ "pacman", "-Q", arguments.name ] ), " " );
+		return parts.len() >= 2 ? parts[ 2 ] : "";
+	}
+}

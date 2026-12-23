@@ -1,0 +1,97 @@
+/**
+ * Approving sudo on the host (Touch ID, Windows Hello), opt in. `bxos-try auth on` adds one pam_exec line to /etc/pam.d/sudo; PAM then
+ * runs `bxos-try auth pam`, which asks the host over the auth port and waits for its answer. Remote logins are never sent, and anything
+ * but an approval falls back to the password.
+ */
+class extends="bxtry.core.BaseModel" {
+
+	/**
+	 * Creates the model.
+	 *
+	 * @param io The bxtry.util.Io; "" makes the real one.
+	 * @param pkg This package's version, for the port hello.
+	 *
+	 * @return The model.
+	 */
+	function init( io = "", pkg = "" ) {
+		super.init( arguments.io );
+		variables.pkg = arguments.pkg;
+		return this;
+	}
+
+	/**
+	 * The PAM policy file.
+	 *
+	 * @return BXOS_TRY_PAM_SUDO, or /etc/pam.d/sudo.
+	 */
+	function policy() { return variables.io.env( "BXOS_TRY_PAM_SUDO", "/etc/pam.d/sudo" ); }
+
+	/**
+	 * The line added to the policy.
+	 *
+	 * @return The pam_exec line.
+	 */
+	function pamLine() { return "auth sufficient pam_exec.so quiet stdout /usr/bin/bxos-try auth pam"; }
+
+	/**
+	 * Whether sudo approval is on.
+	 *
+	 * @return True when the policy runs bxos-try.
+	 */
+	function isOn() { return find( "/usr/bin/bxos-try auth pam", variables.io.read( policy() ) ) > 0; }
+
+	/**
+	 * Turns sudo approval on or off (the line goes right after the #%PAM-1.0 header; running it twice changes nothing).
+	 *
+	 * @param on True to turn it on.
+	 *
+	 * @return The new state, on or off. Throws BxTry.Precondition when the policy is missing or is not a PAM policy.
+	 */
+	function set( on ) {
+		var text = variables.io.read( policy() );
+		if ( left( text, 9 ) != "#%PAM-1.0" ) preconditionError( policy() & " is missing or is not a PAM policy" );
+		var kept = [];
+		for ( var l in listToArray( text, chr( 10 ), true ) ) if ( !find( "/usr/bin/bxos-try auth pam", l ) ) kept.append( l );
+		if ( arguments.on ) kept.insertAt( 2, pamLine() );
+		var out = kept.toList( chr( 10 ) );
+		if ( right( out, 1 ) != chr( 10 ) ) out &= chr( 10 );
+		variables.io.save( policy(), out );
+		return arguments.on ? "on" : "off";
+	}
+
+	/**
+	 * Asks the host to approve this sudo (run by PAM; reads PAM_TYPE, PAM_USER, PAM_RHOST, PAM_SERVICE and PAM_TTY).
+	 *
+	 * @param path The auth port, or "" for /dev/virtio-ports/io.bxos.try.auth (unix:SOCKET for tests).
+	 * @param waitMs How long the host has to answer.
+	 *
+	 * @return True only when the host approved this request.
+	 */
+	function approve( path = "", waitMs = 60000 ) {
+		if ( variables.io.env( "PAM_TYPE" ) != "auth" || len( variables.io.env( "PAM_RHOST" ) ) ) return false;
+		var user = variables.io.env( "PAM_USER" );
+		if ( !new bxtry.util.Checks().matches( "user", user ) ) return false;
+		var port = new bxtry.util.Port( variables.io, "auth", len( arguments.path ) ? arguments.path : "/dev/virtio-ports/io.bxos.try.auth", variables.pkg );
+		if ( !port.connect() ) return false;
+		var id = lCase( replace( createUUID(), "-", "", "all" ) );
+		var asked = false;
+		var until = variables.io.ticks() + arguments.waitMs;
+		while ( variables.io.ticks() < until && port.isOpen() ) {
+			if ( !asked && port.version() > 0 ) {
+				asked = port.send( "request", { "id": id, "user": user, "service": variables.io.env( "PAM_SERVICE", "sudo" ), "tty": variables.io.env( "PAM_TTY" ) } );
+				if ( !asked ) break;
+			}
+			variables.io.wait( [ port.fd() ], 500 );
+			var r = port.pump();
+			for ( var m in r.messages ) {
+				if ( m.message.type == "result" && ( m.message.id ?: "" ) == id ) {
+					port.drop();
+					return new bxtry.util.Wire().flag( m.message, "ok" ) == true;
+				}
+			}
+			if ( r.closed ) break;
+		}
+		port.drop();
+		return false;
+	}
+}

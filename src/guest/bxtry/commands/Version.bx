@@ -1,0 +1,25 @@
+/**
+ * `bxos-try version`: Prints this package's version.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Prints this package's version.", mutates: false, examples: [ "bxos-try version", "bxos-try version --json" ] };
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		return variables.out.say( "ok", { version: variables.cli.version() }, input.isJson(), [ "bxos-try " & variables.cli.version() ] );
+	}
+}

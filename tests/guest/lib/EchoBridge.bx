@@ -1,0 +1,57 @@
+/**
+ * A bridge for the loop tests: counts its hooks and answers ping with pong. It uses the clipboard port name so the host's hello in the
+ * tests agrees on a version.
+ */
+class extends="bxtry.core.BaseBridge" {
+
+	/**
+	 * Creates the bridge.
+	 *
+	 * @param io The fake Io.
+	 * @param path The port.
+	 * @param pkg The package version.
+	 *
+	 * @return The bridge.
+	 */
+	function init( io, path = "", pkg = "" ) {
+		super.init( arguments.io, arguments.path, arguments.pkg );
+		this.readyCount = 0;
+		this.closedCount = 0;
+		this.got = [];
+		return this;
+	}
+
+	/**
+	 * The port name.
+	 *
+	 * @return clipboard.
+	 */
+	function name() { return "clipboard"; }
+
+	/**
+	 * Counts onReady calls.
+	 *
+	 * @return Nothing.
+	 */
+	function onReady() { this.readyCount++; }
+
+	/**
+	 * Counts onClosed calls.
+	 *
+	 * @return Nothing.
+	 */
+	function onClosed() { this.closedCount++; }
+
+	/**
+	 * Keeps each message and answers ping with pong.
+	 *
+	 * @param m The message.
+	 * @param payload Its payload.
+	 *
+	 * @return Nothing.
+	 */
+	function onMessage( m, payload ) {
+		this.got.append( arguments.m );
+		if ( arguments.m.type == "ping" ) send( "pong", { n: arguments.m.n } );
+	}
+}

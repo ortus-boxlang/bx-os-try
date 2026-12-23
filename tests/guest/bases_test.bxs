@@ -1,0 +1,126 @@
+// The reusable pieces every bridge and command is built on: the four bridge families, the line sources and CommandInput.
+// Run: cd src/guest && matchbox ../../tests/guest/bases_test.bxs
+testkit = new lib.Check( "bxos-try bases" );
+nl = chr( 10 );
+
+/**
+ * Starts a bridge on a fake port and does the hello.
+ *
+ * @param b The bridge.
+ * @param io The fake Io.
+ *
+ * @return The port's descriptor.
+ */
+function connect( b, io ) {
+	b.run( 1 );
+	var fd = b.port().fd();
+	io.push( fd, '{"v":1,"type":"hello","side":"host","protocols":{"' & b.name() & '":[1]}}' & nl );
+	b.run( 1 );
+	return fd;
+}
+
+// ---- abstract classes cannot be made ----
+testkit.check( "every bridge family is a BaseBridge", isInstanceOf( new lib.TestReport( new lib.FakeIo(), "unix:/r" ), "bxtry.core.BaseBridge" ) && isInstanceOf( new lib.TestLocal( new lib.FakeIo(), "unix:/l" ), "bxtry.core.LocalBridge" ) );
+
+// ---- ReportBridge ----
+io = new lib.FakeIo();
+rb = new lib.TestReport( io, "unix:/r" );
+fd = connect( rb, io );
+testkit.check( "report: sent on hello", io.messages( fd ).last().type == "state" && io.messages( fd ).last().n == 1 );
+count = io.messages( fd ).len();
+io.advance( 2500 );
+rb.run( 1 );
+testkit.check( "report: not sent again while unchanged", io.messages( fd ).len() == count );
+rb.state = { "n": 2 };
+io.advance( 2500 );
+rb.run( 1 );
+testkit.check( "report: a change goes out on the next tick", io.messages( fd ).len() == count + 1 && io.messages( fd ).last().n == 2 );
+io.hangup( fd );
+rb.run( 1 );
+fd = connect( rb, io );
+testkit.check( "report: a new host gets the report again", io.messages( fd ).last().n == 2 );
+
+// ---- ApplyBridge ----
+io = new lib.FakeIo();
+ab = new lib.TestApply( io, "unix:/a" );
+fd = connect( ab, io );
+io.push( fd, '{"v":1,"type":"set","n":7}' & nl & '{"v":1,"type":"other","n":3}' & nl );
+ab.run( 1 );
+testkit.check( "apply: a good message is applied, other types are ignored", ab.applied.len() == 1 && ab.applied[ 1 ] == 7 && ab.lastResult() == "applied" );
+io.push( fd, '{"v":1,"type":"set","n":70}' & nl );
+ab.run( 1 );
+testkit.check( "apply: a bad value is not applied", ab.applied.len() == 1 && ab.lastResult() == "invalid" );
+
+// ---- PayloadBridge ----
+io = new lib.FakeIo();
+pb = new lib.TestPayload( io, "unix:/p" );
+fd = connect( pb, io );
+io.push( fd, '{"v":1,"type":"blob","ok":true,"bytes":4}' & nl & "ABCD" );
+pb.run( 1 );
+testkit.check( "payload: a declared type within its limit arrives", pb.blobs.len() == 1 && pb.blobs[ 1 ] == "ABCD" );
+io.push( fd, '{"v":1,"type":"blob","ok":true,"bytes":5}' & nl & "ABCDE" );
+pb.run( 1 );
+testkit.check( "payload: over the limit closes the port", !pb.port().isOpen() );
+fd = connect( pb, io );
+io.push( fd, '{"v":1,"type":"blob","ok":false,"bytes":2}' & nl & "AB" );
+pb.run( 1 );
+testkit.check( "payload: refused by acceptPayload closes the port", !pb.port().isOpen() );
+fd = connect( pb, io );
+io.push( fd, '{"v":1,"type":"text","bytes":2}' & nl & "AB" );
+pb.run( 1 );
+testkit.check( "payload: a type with no payload rule closes the port", !pb.port().isOpen() );
+
+// ---- LocalBridge ----
+io = new lib.FakeIo();
+io.envs[ "XDG_RUNTIME_DIR" ] = "/run/user/1000";
+lb = new lib.TestLocal( io, "unix:/l" );
+fd = connect( lb, io );
+testkit.check( "local: listens on runtimeDir/NAME.sock", io.ran( "listen /run/user/1000/bxos-try/open.sock" ) );
+for ( k in io.listeners ) listener = k;
+c = io.client( listener, '{"op":"echo","text":"hi"}' );
+lb.run( 1 );
+lb.run( 1 );
+testkit.check( "local: an operation's method answers", jsonDeserialize( io.sent( c )[ 1 ] ).text == "hi" && io.isClosed( c ) );
+c = io.client( listener, '{"op":"tell"}' );
+lb.run( 1 );
+lb.run( 1 );
+testkit.check( "local: deliver sends to the host and answers ok", io.messages( fd ).last().type == "told" && jsonDeserialize( io.sent( c )[ 1 ] ).ok );
+c = io.client( listener, '{"op":"nope"}' );
+lb.run( 1 );
+lb.run( 1 );
+testkit.check( "local: an unknown operation is refused", jsonDeserialize( io.sent( c )[ 1 ] ).error == "unknown request" );
+io.hangup( fd );
+lb.run( 1 );
+c = io.client( listener, '{"op":"tell"}' );
+lb.run( 1 );
+lb.run( 1 );
+testkit.check( "local: deliver without a host is refused", jsonDeserialize( io.sent( c )[ 1 ] ).ok == false );
+
+// ---- sources ----
+io = new lib.FakeIo();
+ps = new bxtry.sources.ProcessSource( io, [ "watcher", "--flag" ] );
+testkit.check( "process source: opens by spawning", ps.open() && io.ran( "spawn watcher --flag" ) && ps.isOpen() );
+testkit.check( "process source: open twice spawns once", ps.open() && io.calls().filter( ( l ) => left( l, 5 ) == "spawn" ).len() == 1 );
+io.push( ps.fd(), "one" & nl & "two" & nl );
+r = ps.read();
+testkit.check( "process source: reads whole lines", r.lines.len() == 2 && r.lines[ 2 ] == "two" && !r.ended );
+outFd = ps.fd();
+ps.close();
+testkit.check( "process source: close stops the child and closes its pipe", !ps.isOpen() && io.isClosed( outFd ) );
+path = "";
+ss = new bxtry.sources.SocketSource( io, () => path );
+testkit.check( "socket source: no path, no socket", !ss.open() );
+path = "/run/events.sock";
+testkit.check( "socket source: opens the path it is given", ss.open() && arrayFind( io.opened(), "unix:/run/events.sock" ) );
+io.hangup( ss.fd() );
+r = ss.read();
+testkit.check( "socket source: the end closes it", r.ended && !ss.isOpen() );
+
+// ---- CommandInput ----
+declared = [ { name: "kind", required: true, choices: [ "a", "b" ] }, { name: "rest", variadic: true } ];
+ci = new bxtry.core.CommandInput( [ "a", "x", "y" ], { json: true, port: "unix:/p" }, declared );
+testkit.check( "input: positionals bind to the declared arguments", ci.problem() == "" && ci.argument( "kind" ) == "a" && ci.list( "rest" ).len() == 2 );
+testkit.check( "input: options and json", ci.option( "port" ) == "unix:/p" && ci.isJson() );
+testkit.check( "input: a missing required argument is a problem", len( new bxtry.core.CommandInput( [], {}, declared ).problem() ) > 0 );
+testkit.check( "input: a value outside the choices is a problem", new bxtry.core.CommandInput( [ "c" ], {}, declared ).problem() contains "one of" );
+testkit.done();

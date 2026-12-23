@@ -1,0 +1,34 @@
+/**
+ * `bxos-try host`: At boot (root), reads the host's settings (the bxostry.host credential, or --from=FILE) and writes
+ * /run/bxos-try/host.json. A thin handler over bxtry.models.host.HostSettings.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Writes the host's settings to /run/bxos-try/host.json (boot, root).",
+			mutates: true,
+			flags: [ { name: "from", type: "value", desc: "Read the settings from this file instead of the credential" } ],
+			examples: [ "bxos-try host", "bxos-try host --from=/tmp/settings.txt" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var r = new bxtry.models.host.HostSettings( variables.io ).write( input.option( "from" ) );
+		var lines = [ "host settings (" & r.source & ") written to " & r.file ];
+		if ( r.settings.rejected.len() ) lines.append( "rejected: " & r.settings.rejected.toList( ", " ) );
+		return variables.out.say( "ok", r, input.isJson(), lines );
+	}
+}

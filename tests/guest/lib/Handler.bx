@@ -1,0 +1,36 @@
+/**
+ * A stand-in bridge for Port.pump in the tests: a payload limit, and optionally a descriptor to sink payloads into.
+ */
+class {
+
+	/**
+	 * Creates the handler.
+	 *
+	 * @param max The largest payload it takes.
+	 *
+	 * @return The handler.
+	 */
+	function init( max = 0 ) {
+		variables.max = arguments.max;
+		this.sinkTo = 0;
+		return this;
+	}
+
+	/**
+	 * The payload limit.
+	 *
+	 * @param m The message.
+	 *
+	 * @return The limit given to init.
+	 */
+	function limit( m ) { return variables.max; }
+
+	/**
+	 * Where payloads go unread.
+	 *
+	 * @param m The message.
+	 *
+	 * @return this.sinkTo (0 keeps payloads).
+	 */
+	function sink( m ) { return this.sinkTo; }
+}

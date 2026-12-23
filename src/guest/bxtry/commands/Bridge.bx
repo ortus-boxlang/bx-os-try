@@ -1,0 +1,33 @@
+/**
+ * `bxos-try bridge NAME`: Runs one bridge until it is stopped; systemd starts each one (bxos-try-NAME.service). --port=PATH replaces the
+ * virtio port, and unix:SOCKET connects to a socket (tests, development).
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return {
+			summary: "Runs one bridge to the Try BxOS app (systemd starts them).",
+			mutates: true,
+			arguments: [ { name: "name", required: true, choices: bxtry.bridges.BridgeFactory::names(), desc: "The bridge" } ],
+			flags: [ { name: "port", type: "value", desc: "The port to use instead of /dev/virtio-ports/io.bxos.try.NAME; unix:SOCKET for a socket" } ],
+			examples: [ "bxos-try bridge clipboard", "bxos-try bridge status --port=unix:/tmp/status.sock" ]
+		};
+	}
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code (only when the loop ends).
+	 */
+	function run( input ) {
+		bxtry.bridges.BridgeFactory::make( input.argument( "name" ), variables.io, input.option( "port" ), variables.cli.version() ).run();
+		return 0;
+	}
+}

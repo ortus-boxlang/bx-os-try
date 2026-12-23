@@ -1,0 +1,12 @@
+[Unit]
+Description=Try BxOS: link the shared folder into the home folder
+Documentation=https://github.com/ortus-boxlang/bx-os/blob/development/docs/try/guest-package.md
+ConditionPathIsMountPoint=/mnt/host
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/bxos-try/folder-link
+
+[Install]
+WantedBy=graphical-session.target

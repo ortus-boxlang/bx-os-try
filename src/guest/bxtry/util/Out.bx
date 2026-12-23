@@ -1,0 +1,76 @@
+/**
+ * A command's output, bound to its words, as in bxos (bxos.util.Out): say, fail and the three error shortcuts. Commands get one from
+ * BaseCommand as variables.out.
+ */
+class {
+
+	/**
+	 * Creates the output for one command.
+	 *
+	 * @param cli The bxtry.util.Cli of this run.
+	 * @param command The command words.
+	 *
+	 * @return The Out.
+	 */
+	function init( cli, command ) {
+		variables.cli = arguments.cli;
+		variables.command = arguments.command;
+		return this;
+	}
+
+	/**
+	 * Prints a result.
+	 *
+	 * @param code The exit code, or its name.
+	 * @param data The data for --json.
+	 * @param asJson True for the JSON envelope.
+	 * @param lines The lines for people.
+	 * @param dry True for a dry run.
+	 *
+	 * @return The exit code.
+	 */
+	function say( code, data, asJson, lines = [], dry = false ) {
+		return variables.cli.say( variables.command, arguments.code, arguments.data, arguments.asJson, arguments.lines, arguments.dry );
+	}
+
+	/**
+	 * Prints an error.
+	 *
+	 * @param code The exit code, or its name.
+	 * @param msg The message.
+	 * @param asJson True for the JSON envelope.
+	 *
+	 * @return The exit code.
+	 */
+	function fail( code, msg, asJson ) { return variables.cli.fail( variables.command, arguments.code, arguments.msg, arguments.asJson ); }
+
+	/**
+	 * Prints a usage error (exit 2).
+	 *
+	 * @param msg The message.
+	 * @param asJson True for the JSON envelope.
+	 *
+	 * @return 2.
+	 */
+	function usage( msg, asJson ) { return fail( "usage", arguments.msg, arguments.asJson ); }
+
+	/**
+	 * Prints a precondition error (exit 4).
+	 *
+	 * @param msg The message.
+	 * @param asJson True for the JSON envelope.
+	 *
+	 * @return 4.
+	 */
+	function precondition( msg, asJson ) { return fail( "precondition", arguments.msg, arguments.asJson ); }
+
+	/**
+	 * Prints a failure (exit 6).
+	 *
+	 * @param msg The message.
+	 * @param asJson True for the JSON envelope.
+	 *
+	 * @return 6.
+	 */
+	function failed( msg, asJson ) { return fail( "failed", arguments.msg, arguments.asJson ); }
+}

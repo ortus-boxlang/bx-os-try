@@ -1,0 +1,34 @@
+/**
+ * `bxos-try auth on`: Approve sudo on the host with Touch ID or Windows Hello (root). Adds one line to /etc/pam.d/sudo; the password
+ * still works when the host says no or is not there.
+ */
+class extends="bxtry.core.BaseCommand" {
+
+	/**
+	 * Describes the command.
+	 *
+	 * @return The command description.
+	 */
+	function describe() {
+		return { summary: "Approves sudo on the host with Touch ID or Windows Hello (root).", mutates: true, examples: [ "sudo bxos-try auth on" ] };
+	}
+
+	/**
+	 * The state this command sets.
+	 *
+	 * @return True (on).
+	 */
+	function wanted() { return true; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The checked CommandInput.
+	 *
+	 * @return The exit code.
+	 */
+	function run( input ) {
+		var state = new bxtry.models.auth.SudoApproval( variables.io ).set( wanted() );
+		return variables.out.say( "ok", { on: wanted() }, input.isJson(), [ "sudo approval on the host: " & state ] );
+	}
+}

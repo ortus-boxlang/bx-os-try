@@ -1,0 +1,28 @@
+# bxos-try install hooks: presets turn its units on once (later upgrades keep the machine's choices), udev and tmpfiles pick up its rules.
+_system_units=(bxos-try-host.service bxos-try-package-install.service bxos-try-status.service bxos-try-timezone.service bxos-try-battery.service bxos-try-shared-folder.service bxos-try-ssh.service bxos-try-grow-root.service)
+_user_units=(bxos-try-clipboard.service bxos-try-display.service bxos-try-keyboard.service bxos-try-awake.service bxos-try-audio-devices.service bxos-try-open.service bxos-try-camera.service bxos-try-folder-link.service)
+
+_reload() {
+	systemd-tmpfiles --create bxos-try.conf >/dev/null 2>&1 || true
+	udevadm control --reload >/dev/null 2>&1 || true
+	udevadm trigger --subsystem-match=virtio-ports >/dev/null 2>&1 || true
+}
+
+post_install() {
+	systemctl preset "${_system_units[@]}" >/dev/null 2>&1 || true
+	systemctl --global preset "${_user_units[@]}" >/dev/null 2>&1 || true
+	_reload
+}
+
+post_upgrade() {
+	_reload
+}
+
+pre_remove() {
+	systemctl --no-reload disable "${_system_units[@]}" >/dev/null 2>&1 || true
+	systemctl --global disable "${_user_units[@]}" >/dev/null 2>&1 || true
+	# sudo approval (bxos-try auth on) points at /usr/bin/bxos-try: take it out with the package
+	if [[ -f /etc/pam.d/sudo ]] && grep -q '/usr/bin/bxos-try auth pam' /etc/pam.d/sudo; then
+		sed -i '\#/usr/bin/bxos-try auth pam#d' /etc/pam.d/sudo
+	fi
+}
