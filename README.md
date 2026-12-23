@@ -56,7 +56,7 @@ Try BxOS app (this repository: Tauri + MatchBox)
 ```text
 src/
   guest/              bxos-try, the guest package: BoxLang compiled to one native binary with MatchBox (and a Rust I/O module)
-  desktop/            the app (planned): ui/ (Vite + Lit), bx/ (the BoxLang core), src-tauri/ (the Rust shell)
+  desktop/            the app (planned): ui/ (Vite + Lit), bx/ (the BoxLang core), app/ (the Rust program, Tauri)
 tests/guest/          the guest's .bxs suites, its native test against a fake host, and the one-shot tests
 packaging/bxos-try/   the Arch package: PKGBUILD, install hook, and the units, udev rules and scripts it installs
 tools/                build-guest.sh, gen-commands.sh (the generated command index)
@@ -82,7 +82,7 @@ CI (`.github/workflows/guest.yml`) runs these on x86_64 and aarch64, builds the 
 
 ## Develop the app (planned)
 
-You will need Node 22, Rust, the `matchbox` command line (the same build as the `matchbox_vm` in `src-tauri/Cargo.lock`) and, on Linux, the WebKitGTK packages.
+You will need Node 22, Rust, the `matchbox` command line (the same build as the `matchbox_vm` in `src/desktop/app/Cargo.lock`) and, on Linux, the WebKitGTK packages.
 
 ```bash
 npm install
@@ -106,4 +106,4 @@ Try BxOS follows [Try Omarchy](https://github.com/omacom/try-omarchy) and [Try O
 
 ## License
 
-To be set before the first release. Copyright Ortus Solutions.
+Apache License 2.0 (`LICENSE`), the app and the guest package alike. Copyright Ortus Solutions.
