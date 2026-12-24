@@ -1,5 +1,6 @@
 /**
- * What differs between hosts when starting QEMU: where the program and the UEFI firmware are, the accelerator, the machine, the display.
+ * What differs between hosts when starting QEMU: where the program and the UEFI firmware are, the accelerator, the machine, the display,
+ * the shared folder.
  * Pure functions: bxtryapp.models.LaunchPlan checks the files and puts the arguments together.
  */
 class {
@@ -29,12 +30,19 @@ class {
 	function firmware( host ) {
 		var host = arguments.host;
 		if ( arguments.host.system == "windows" ) return [ { code: arguments.host.qemuDir & "/share/edk2-x86_64-code.fd", vars: arguments.host.qemuDir & "/share/edk2-i386-vars.fd" } ];
-		if ( arguments.host.system == "macos" ) return [ { code: arguments.host.qemuDir & "/share/qemu/edk2-aarch64-code.fd", vars: arguments.host.qemuDir & "/share/qemu/edk2-arm-vars.fd" } ];
+		// QEMU 11.2 renamed the aarch64 variables template from edk2-arm-vars.fd to edk2-aarch64-vars.fd
+		if ( arguments.host.system == "macos" ) {
+			return [
+				{ code: arguments.host.qemuDir & "/share/qemu/edk2-aarch64-code.fd", vars: arguments.host.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" },
+				{ code: arguments.host.qemuDir & "/share/qemu/edk2-aarch64-code.fd", vars: arguments.host.qemuDir & "/share/qemu/edk2-arm-vars.fd" }
+			];
+		}
 		if ( arguments.host.arch == "aarch64" ) {
 			return [
 				{ code: "/usr/share/AAVMF/AAVMF_CODE.fd", vars: "/usr/share/AAVMF/AAVMF_VARS.fd" },
 				{ code: "/usr/share/edk2/aarch64/QEMU_CODE.fd", vars: "/usr/share/edk2/aarch64/QEMU_VARS.fd" },
 				{ code: "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw", vars: "/usr/share/edk2/aarch64/vars-template-pflash.raw" },
+				{ code: "/usr/share/qemu/edk2-aarch64-code.fd", vars: "/usr/share/qemu/edk2-aarch64-vars.fd" },
 				{ code: "/usr/share/qemu/edk2-aarch64-code.fd", vars: "/usr/share/qemu/edk2-arm-vars.fd" }
 			];
 		}
@@ -57,19 +65,73 @@ class {
 	 */
 	function accelerator( host, kvm = false ) {
 		if ( arguments.host.system == "macos" ) return { name: "hvf", args: [ "-accel", "hvf", "-cpu", "host" ] };
-		if ( arguments.host.system == "windows" ) return { name: "whpx", args: [ "-accel", "whpx,kernel-irqchip=off", "-cpu", "max" ] };
+		// not -cpu max: under WHPX any XSAVE or AVX feature can panic the guest kernel; the runtime's patches make -cpu host safe
+		if ( arguments.host.system == "windows" ) return { name: "whpx", args: [ "-accel", "whpx", "-cpu", "host" ] };
 		if ( arguments.kvm ) return { name: "kvm", args: [ "-accel", "kvm", "-cpu", "host" ] };
 		return { name: "tcg", args: [ "-accel", "tcg,thread=multi", "-cpu", "max" ] };
 	}
 
 	/**
+	 * The -accel value to start again with when QEMU fails at start: some Windows hosts offer nested virtualization to WHPX and then
+	 * refuse it, and QEMU starts without the in-kernel interrupt controller.
+	 *
+	 * @param host The checked host.
+	 *
+	 * @return { when, accel }: when is the text in QEMU's output that calls for it; both are "" when there is no retry.
+	 */
+	function retry( host ) {
+		if ( arguments.host.system == "windows" ) return { when: "Failed to enable nested virtualization", accel: "whpx,kernel-irqchip=off" };
+		return { when: "", accel: "" };
+	}
+
+	/**
 	 * The machine type.
 	 *
-	 * @param arch x86_64 or aarch64.
+	 * @param host The checked host.
 	 *
-	 * @return q35 or virt.
+	 * @return q35, virt, or virt with GICv3 on macOS (GICv2 allows at most 8 CPUs).
 	 */
-	function machine( arch ) { return arguments.arch == "aarch64" ? "virt" : "q35"; }
+	function machine( host ) {
+		if ( arguments.host.arch != "aarch64" ) return "q35";
+		return arguments.host.system == "macos" ? "virt,gic-version=3" : "virt";
+	}
+
+	/**
+	 * Where QEMU finds its data files (option ROMs, VGA BIOS, keymaps). The Windows runtime is a flat folder, so QEMU's own guess
+	 * (../share/qemu next to the program) misses it.
+	 *
+	 * @param host The checked host.
+	 *
+	 * @return An array of arguments, maybe empty.
+	 */
+	function dataFolder( host ) {
+		return arguments.host.system == "windows" ? [ "-L", arguments.host.qemuDir & "/share" ] : [];
+	}
+
+	/**
+	 * Options added to each PCI device: the bundled runtimes skip the iPXE option ROM, which UEFI does not need and which a missing
+	 * file would turn into a failed start. The Linux distributions ship the ROMs.
+	 *
+	 * @param host The checked host.
+	 *
+	 * @return "" or ",romfile=".
+	 */
+	function pciOptions( host ) { return arguments.host.system == "linux" ? "" : ",romfile="; }
+
+	/**
+	 * The shared folder arguments: 9p with the tag the guest package mounts (bxostry.share). On macOS the runtime's patch shows the
+	 * Mac user's files as the guest user (uid 1000), so the guest's permission checks match what the Mac allows.
+	 *
+	 * @param host The checked host.
+	 * @param path The folder on the host.
+	 *
+	 * @return An array of arguments.
+	 */
+	function sharedFolder( host, path ) {
+		var device = "local,id=hs0,path=" & optionValue( arguments.path ) & ",security_model=none,multidevs=remap";
+		if ( arguments.host.system == "macos" ) device &= ",guest_owner_uid=1000,guest_owner_gid=1000";
+		return [ "-fsdev", device, "-device", "virtio-9p-pci,fsdev=hs0,mount_tag=bxostry.share" & pciOptions( arguments.host ) ];
+	}
 
 	/**
 	 * The GPU mode the host can give: virgl needs QEMU's OpenGL display, which only the Linux build has.
@@ -92,7 +154,8 @@ class {
 	function display( host, gpu ) {
 		var arm = arguments.host.arch == "aarch64";
 		var device = arguments.gpu == "virgl" ? ( arm ? "virtio-gpu-gl-pci" : "virtio-vga-gl" ) : ( arm ? "virtio-gpu-pci" : "virtio-vga" );
-		var ui = arguments.host.system == "macos" ? "cocoa" : ( arguments.gpu == "virgl" ? "gtk,gl=on" : "gtk" );
+		// the Windows runtime has SDL and no GTK; closing its window does nothing, so BxOS is stopped from the app (QMP)
+		var ui = arguments.host.system == "macos" ? "cocoa" : ( arguments.host.system == "windows" ? "sdl,window-close=off" : ( arguments.gpu == "virgl" ? "gtk,gl=on" : "gtk" ) );
 		return [ "-device", device, "-display", ui ];
 	}
 

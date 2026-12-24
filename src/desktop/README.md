@@ -20,12 +20,14 @@ tests/desktop/   the core's tests (a fake file system); the Rust tests are in ap
 
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| Hypervisor | Windows Hypervisor Platform (`whpx`) | Hypervisor framework (`hvf`) | KVM, or TCG with a warning when this user cannot open `/dev/kvm` |
+| Hypervisor | Windows Hypervisor Platform (`whpx`, `-cpu host`; started once more with `kernel-irqchip=off` when the host refuses nested virtualization) | Hypervisor framework (`hvf`, `virt,gic-version=3`) | KVM, or TCG with a warning when this user cannot open `/dev/kvm` |
 | Guest | x86_64 | aarch64 | the host's CPU (x86_64 or aarch64) |
-| QEMU | the `bx-os-try-windows` runtime, in the app's `qemu` resource folder | the `bx-os-try-mac` runtime, the same way | the system's QEMU (`qemu-system-*` on `PATH`) and UEFI firmware (OVMF or AAVMF): dependencies of the `.deb` and `.rpm` |
+| QEMU | the `bx-os-try-windows` runtime, a flat folder in the app's `qemu` resources (`-L qemu/share`) | the `bx-os-try-mac` runtime, `qemu/bin` and `qemu/share/qemu` | the system's QEMU (`qemu-system-*` on `PATH`) and UEFI firmware (OVMF or AAVMF): dependencies of the `.deb` and `.rpm` |
 | QMP and status port | loopback TCP on ports the app picks | Unix sockets in the data folder | Unix sockets in the data folder |
 | 3D (virgl) | not yet: CPU graphics with a warning | not yet: CPU graphics with a warning | yes |
-| Shared folder | not yet | 9p (`hostshare`) | 9p (`hostshare`) |
+| Display | QEMU's SDL window (closing it does nothing: stop from the app) | QEMU's Cocoa window | QEMU's GTK window |
+| Shared folder | not yet | 9p, tag `bxostry.share`, the Mac user's files shown as the guest user | 9p, tag `bxostry.share` |
+| UEFI variables template | `edk2-i386-vars.fd` | `edk2-aarch64-vars.fd` (QEMU 11.2), else `edk2-arm-vars.fd` | the distribution's OVMF or AAVMF |
 | Installer | `.msi`, `-setup.exe` | `.dmg` | `.deb`, `.rpm`, `.AppImage` |
 
 ## Version 1
@@ -59,7 +61,7 @@ bx/
 ```text
 Settings     { schema: 1, image, cpus, memoryMb, gpu: "virgl"|"cpu", ssh, sshPort, sharedFolder }
 HostInfo     { system, arch, version, keyboard, keyboardVariant, locale, timezone, appVersion, path[], kvm, qemuDir, ports: { qmp, status } }
-LaunchPlan   { program, args[], accelerator, gpu, sockets: { qmp, status }, credential, workDir, prepare: [ { from, to } ] }
+LaunchPlan   { program, args[], accelerator, gpu, sockets: { qmp, status }, credential, workDir, prepare: [ { from, to } ], retry: { when, args[] } }
 socket       { kind: "unix", path } | { kind: "tcp", host: "127.0.0.1", port }
 GuestMessage { kind: "hello", package, status } | { kind: "status", bxos, package, image, snapshot, edition, arch, kernel, install, desktop, ports[], dropped[] }
 ```
@@ -69,7 +71,7 @@ GuestMessage { kind: "hello", package, status } | { kind: "status", bxos, packag
 | Tauri command | Does |
 | --- | --- |
 | `bx( command, json )` | Runs a core command, returns its envelope |
-| `machine_start()` | Gathers `HostInfo`, asks the core for the `LaunchPlan`, copies the UEFI variables file, starts QEMU; returns the plan's envelope (its warnings, or why it cannot start) |
+| `machine_start()` | Gathers `HostInfo`, asks the core for the `LaunchPlan`, copies the UEFI variables file, starts QEMU; returns the plan's envelope (its warnings, or why it cannot start). When QEMU fails at start and its output contains `retry.when`, starts it once more with `retry.args`, still `starting` |
 | `machine_stop( force )` | QMP `system_powerdown`; `quit` after 30 seconds, or at once with `force`; kill after 5 more |
 | `machine_state()` | `MachineState` |
 

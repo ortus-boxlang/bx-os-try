@@ -2,7 +2,10 @@
  * Everything the shell needs to start QEMU, with no side effects. The shell copies the files in prepare, starts program with args in
  * workDir, then connects to the sockets.
  *
- *     LaunchPlan { program, args[], accel, gpu, sockets: { qmp, status }, credential, workDir, prepare: [ { from, to } ] }
+ *     LaunchPlan { program, args[], accelerator, gpu, sockets: { qmp, status }, credential, workDir, prepare: [ { from, to } ],
+ *                  retry: { when, args[] } }
+ *
+ * retry is {} on most hosts. When QEMU fails at start and its output contains when, the shell starts it once more with args.
  *
  * A socket is { kind: "unix", path } (Linux, macOS) or { kind: "tcp", host: "127.0.0.1", port } (Windows).
  */
@@ -45,7 +48,9 @@ class extends="bxtryapp.core.BaseModel" {
 		var format = lCase( listLast( arguments.settings.image, "." ) ) == "qcow2" ? "qcow2" : "raw";
 		var network = "user,id=n0" & ( arguments.settings.ssh ? ",hostfwd=tcp:127.0.0.1:" & arguments.settings.sshPort & "-:22" : "" );
 
-		var args = [ "-name", "Try BxOS", "-machine", qemu.machine( arguments.host.arch ) ];
+		var pci = qemu.pciOptions( host );
+		var args = [ "-name", "Try BxOS", "-machine", qemu.machine( host ) ];
+		args.append( qemu.dataFolder( host ), true );
 		args.append( accelerator.args, true );
 		args.append( [ "-smp", toString( arguments.settings.cpus ), "-m", toString( arguments.settings.memoryMb ) ], true );
 		args.append( [ "-drive", "if=pflash,format=raw,readonly=on,file=" & qemu.optionValue( firmware.code ), "-drive", "if=pflash,format=raw,file=" & qemu.optionValue( vars ) ], true );
@@ -53,15 +58,23 @@ class extends="bxtryapp.core.BaseModel" {
 		args.append( qemu.display( host, gpu ), true );
 		args.append( [ "-device", "qemu-xhci", "-device", "usb-tablet" ], true );
 		if ( arguments.host.arch == "aarch64" ) args.append( [ "-device", "usb-kbd" ], true );
-		args.append( [ "-netdev", network, "-device", "virtio-net-pci,netdev=n0" ], true );
+		args.append( [ "-netdev", network, "-device", "virtio-net-pci,netdev=n0" & pci ], true );
 		args.append( [ "-device", "virtio-serial-pci", "-chardev", chardev( "trystatus", sockets.status, qemu ), "-device", "virtserialport,chardev=trystatus,name=io.bxos.try.status" ], true );
 		args.append( [ "-qmp", qmpValue( sockets.qmp, qemu ) ], true );
 		args.append( [ "-smbios", "type=11,value=io.systemd.credential:bxostry.host=" & qemu.optionValue( credential ) ], true );
-		if ( attach ) args.append( [ "-virtfs", "local,path=" & qemu.optionValue( arguments.settings.sharedFolder ) & ",mount_tag=hostshare,security_model=none,id=hs0" ], true );
+		if ( attach ) args.append( qemu.sharedFolder( host, arguments.settings.sharedFolder ), true );
 		args.append( [ "-serial", "file:" & work & "/serial.log" ], true );
 
+		var fallback = qemu.retry( host );
+		var retry = {};
+		if ( len( fallback.when ) ) {
+			var again = duplicate( args );
+			again[ arrayFind( again, "-accel" ) + 1 ] = fallback.accel;
+			retry = { "when": fallback.when, "args": again };
+		}
+
 		return {
-			plan: { "program": program, "args": args, "accelerator": accelerator.name, "gpu": gpu, "sockets": sockets, "credential": credential, "workDir": work, "prepare": prepare },
+			plan: { "program": program, "args": args, "accelerator": accelerator.name, "gpu": gpu, "sockets": sockets, "credential": credential, "workDir": work, "prepare": prepare, "retry": retry },
 			warnings: warnings
 		};
 	}

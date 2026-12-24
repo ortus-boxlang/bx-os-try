@@ -72,7 +72,9 @@ env( fs, "settings save", { image: "/img/a,b.qcow2", sharedFolder: "/home/sam/Wo
 fs.file( "/img/a,b.qcow2" ).file( "/home/sam/Work" );
 p = env( fs, "launch plan", linux ).data;
 t.check( "launch plan: commas in a path are doubled and qcow2 is detected", argAfter( p.args, "-drive", 3 ) == "file=/img/a,,b.qcow2,format=qcow2,if=virtio,discard=unmap" );
-t.check( "launch plan: the shared folder is attached and named in the credential", argAfter( p.args, "-virtfs" ) == "local,path=/home/sam/Work,mount_tag=hostshare,security_model=none,id=hs0" && findNoCase( "shared_folder=V29yaw", p.credential ) );
+t.check( "launch plan: the shared folder is attached with the guest's tag and named in the credential", argAfter( p.args, "-fsdev" ) == "local,id=hs0,path=/home/sam/Work,security_model=none,multidevs=remap"
+	&& arrayFind( p.args, "virtio-9p-pci,fsdev=hs0,mount_tag=bxostry.share" ) > 0 && findNoCase( "shared_folder=V29yaw", p.credential ) );
+t.check( "launch plan: Linux keeps the distribution's option ROMs, has no retry and no data folder", arrayFind( p.args, "virtio-net-pci,netdev=n0" ) > 0 && p.retry.isEmpty() && arrayFind( p.args, "-L" ) == 0 );
 
 fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-x86_64" ).file( "/usr/share/edk2/x64/OVMF_CODE.4m.fd" ).file( "/usr/share/edk2/x64/OVMF_VARS.4m.fd" ).file( "/img/x.img" );
 env( fs, "settings save", { image: "/img/x.img", sharedFolder: "/gone" } );
@@ -81,7 +83,7 @@ slow.kvm = false;
 e = env( fs, "launch plan", slow );
 t.check( "launch plan: Arch's firmware path is found", e.ok && argAfter( e.data.args, "-drive" ) contains "/usr/share/edk2/x64/OVMF_CODE.4m.fd" );
 t.check( "launch plan: without access to /dev/kvm it falls back to TCG with a warning", e.data.accelerator == "tcg" && argAfter( e.data.args, "-cpu" ) == "max" && has( e.warnings, "KVM is not available" ) );
-t.check( "launch plan: a missing shared folder is left out with a warning", arrayFind( e.data.args, "-virtfs" ) == 0 && has( e.warnings, "shared folder is missing" ) );
+t.check( "launch plan: a missing shared folder is left out with a warning", arrayFind( e.data.args, "-fsdev" ) == 0 && has( e.warnings, "shared folder is missing" ) );
 
 fs = new lib.FakeFileSystem().file( "/img/x.img" );
 env( fs, "settings save", { image: "/img/x.img" } );
@@ -97,25 +99,39 @@ fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-aarch64" ).file( "/usr
 env( fs, "settings save", { image: "/img/a.img" } );
 p = env( fs, "launch plan", arm ).data;
 t.check( "launch plan: Linux on Arm uses virt, a virtio GPU and a USB keyboard", argAfter( p.args, "-machine" ) == "virt" && arrayFind( p.args, "virtio-gpu-gl-pci" ) > 0 && arrayFind( p.args, "usb-kbd" ) > 0 );
+fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-aarch64" ).file( "/usr/share/qemu/edk2-aarch64-code.fd" ).file( "/usr/share/qemu/edk2-aarch64-vars.fd" ).file( "/img/a.img" );
+env( fs, "settings save", { image: "/img/a.img" } );
+e = env( fs, "launch plan", arm );
+t.check( "launch plan: QEMU 11.2's aarch64 variables name is found", e.ok && e.data.prepare[ 1 ].from == "/usr/share/qemu/edk2-aarch64-vars.fd" );
 
 // ---- launch plan: macOS and Windows ----
 mac = { system: "macos", arch: "aarch64", version: "15.2", keyboard: "us", qemuDir: "/Applications/Try BxOS.app/Contents/Resources/qemu" };
-fs = new lib.FakeFileSystem().file( "/img/a.img" ).file( mac.qemuDir & "/bin/qemu-system-aarch64" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-code.fd" ).file( mac.qemuDir & "/share/qemu/edk2-arm-vars.fd" );
-env( fs, "settings save", { image: "/img/a.img" } );
+fs = new lib.FakeFileSystem().file( "/img/a.img" ).file( mac.qemuDir & "/bin/qemu-system-aarch64" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-code.fd" ).file( mac.qemuDir & "/share/qemu/edk2-arm-vars.fd" ).file( "/Users/sam/Work" );
+env( fs, "settings save", { image: "/img/a.img", sharedFolder: "/Users/sam/Work" } );
 e = env( fs, "launch plan", mac );
 p = e.data;
 t.check( "launch plan: macOS uses the bundled runtime and HVF", e.ok && p.program == mac.qemuDir & "/bin/qemu-system-aarch64" && p.accelerator == "hvf" && argAfter( p.args, "-accel" ) == "hvf" );
 t.check( "launch plan: macOS has no virgl: CPU graphics with a warning", p.gpu == "cpu" && argAfter( p.args, "-display" ) == "cocoa" && has( e.warnings, "virgl" ) && findNoCase( "gpu=cpu", p.credential ) );
+t.check( "launch plan: macOS uses GICv3, skips option ROMs and finds QEMU 11.1's variables name", argAfter( p.args, "-machine" ) == "virt,gic-version=3"
+	&& arrayFind( p.args, "virtio-net-pci,netdev=n0,romfile=" ) > 0 && p.prepare[ 1 ].from == mac.qemuDir & "/share/qemu/edk2-arm-vars.fd" && p.retry.isEmpty() );
+t.check( "launch plan: the Mac user's shared files show as the guest user", argAfter( p.args, "-fsdev" ) == "local,id=hs0,path=/Users/sam/Work,security_model=none,multidevs=remap,guest_owner_uid=1000,guest_owner_gid=1000"
+	&& arrayFind( p.args, "virtio-9p-pci,fsdev=hs0,mount_tag=bxostry.share,romfile=" ) > 0 );
+fs.file( mac.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" );
+t.check( "launch plan: macOS prefers QEMU 11.2's variables name", env( fs, "launch plan", mac ).data.prepare[ 1 ].from == mac.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" );
 
 win = { system: "windows", arch: "x86_64", version: "11", qemuDir: "C:/Program Files/Try BxOS/qemu", ports: { qmp: 40100, status: 40101 } };
 fs = new lib.FakeFileSystem().file( "C:/img/a.img" ).file( win.qemuDir & "/qemu-system-x86_64.exe" ).file( win.qemuDir & "/share/edk2-x86_64-code.fd" ).file( win.qemuDir & "/share/edk2-i386-vars.fd" ).file( "C:/Work" );
 env( fs, "settings save", { image: "C:/img/a.img", sharedFolder: "C:/Work" } );
 e = env( fs, "launch plan", win );
 p = e.data;
-t.check( "launch plan: Windows uses WHPX", e.ok && p.accelerator == "whpx" && argAfter( p.args, "-accel" ) == "whpx,kernel-irqchip=off" );
+t.check( "launch plan: Windows uses WHPX with the host CPU", e.ok && p.accelerator == "whpx" && argAfter( p.args, "-accel" ) == "whpx" && argAfter( p.args, "-cpu" ) == "host" );
+t.check( "launch plan: Windows retries without the in-kernel interrupt controller when nested virtualization is refused", p.retry.when == "Failed to enable nested virtualization"
+	&& argAfter( p.retry.args, "-accel" ) == "whpx,kernel-irqchip=off" && p.retry.args.len() == p.args.len() );
+t.check( "launch plan: Windows uses SDL, the runtime's data folder and no option ROMs", argAfter( p.args, "-display" ) == "sdl,window-close=off"
+	&& argAfter( p.args, "-L" ) == win.qemuDir & "/share" && arrayFind( p.args, "virtio-net-pci,netdev=n0,romfile=" ) > 0 );
 t.check( "launch plan: Windows talks over loopback TCP", p.sockets.qmp.kind == "tcp" && p.sockets.qmp.port == 40100 && argAfter( p.args, "-qmp" ) == "tcp:127.0.0.1:40100,server=on,wait=off"
 	&& argAfter( p.args, "-chardev" ) == "socket,id=trystatus,host=127.0.0.1,port=40101,server=on,wait=off" );
-t.check( "launch plan: Windows has no shared folder yet", arrayFind( p.args, "-virtfs" ) == 0 && has( e.warnings, "Shared folders need" ) );
+t.check( "launch plan: Windows has no shared folder yet", arrayFind( p.args, "-fsdev" ) == 0 && has( e.warnings, "Shared folders need" ) );
 win2 = duplicate( win );
 win2.delete( "ports" );
 t.check( "launch plan: Windows needs the ports", env( fs, "launch plan", win2 ).exit == 2 );
