@@ -36,8 +36,8 @@ class extends="bxtryapp.core.BaseModel" {
 		var work = variables.directory & "/machine";
 		var vars = work & "/vars.fd";
 		var prepare = variables.fileSystem.exists( vars ) ? [] : [ { from: firmware.vars, to: vars } ];
-		var accelerator = qemu.accelerator( host, arguments.host.system == "linux" && arguments.host.kvm );
-		if ( accelerator.name == "tcg" ) warnings.append( "KVM is not available, so BxOS runs much slower" );
+		var accelerator = qemu.accelerator( host );
+		if ( accelerator.name == "tcg" ) warnings.append( qemu.hypervisorFix( host ) );
 		var gpu = qemu.gpu( arguments.host.system, arguments.settings.gpu );
 		if ( gpu != arguments.settings.gpu ) warnings.append( "3D acceleration (virgl) needs a Linux host for now; using the CPU" );
 		var sockets = socketsFor( host, work );

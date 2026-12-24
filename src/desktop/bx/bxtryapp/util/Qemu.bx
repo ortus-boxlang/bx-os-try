@@ -56,19 +56,35 @@ class {
 	}
 
 	/**
-	 * The accelerator arguments.
+	 * The accelerator arguments: the host's hypervisor when QEMU can use it, else TCG (much slower, but BxOS still starts).
 	 *
-	 * @param host The checked host.
-	 * @param kvm Whether this user can open /dev/kvm (Linux).
+	 * @param host The checked host; hypervisor says whether QEMU can use the host's hypervisor.
 	 *
 	 * @return { name, args }: name is kvm, hvf, whpx or tcg.
 	 */
-	function accelerator( host, kvm = false ) {
+	function accelerator( host ) {
+		if ( !arguments.host.hypervisor ) return { name: "tcg", args: [ "-accel", "tcg,thread=multi", "-cpu", "max" ] };
 		if ( arguments.host.system == "macos" ) return { name: "hvf", args: [ "-accel", "hvf", "-cpu", "host" ] };
 		// not -cpu max: under WHPX any XSAVE or AVX feature can panic the guest kernel; the runtime's patches make -cpu host safe
 		if ( arguments.host.system == "windows" ) return { name: "whpx", args: [ "-accel", "whpx", "-cpu", "host" ] };
-		if ( arguments.kvm ) return { name: "kvm", args: [ "-accel", "kvm", "-cpu", "host" ] };
-		return { name: "tcg", args: [ "-accel", "tcg,thread=multi", "-cpu", "max" ] };
+		return { name: "kvm", args: [ "-accel", "kvm", "-cpu", "host" ] };
+	}
+
+	/**
+	 * What to tell the user when the host's hypervisor is not available, so BxOS runs with TCG.
+	 *
+	 * @param host The checked host.
+	 *
+	 * @return The message with its fix.
+	 */
+	function hypervisorFix( host ) {
+		if ( arguments.host.system == "windows" ) {
+			return "Hardware virtualization is off, so BxOS runs much slower: turn on Windows Hypervisor Platform (Windows Features, or as administrator: dism /online /enable-feature /featurename:HypervisorPlatform /all), then restart Windows";
+		}
+		if ( arguments.host.system == "macos" ) {
+			return "The Hypervisor framework is not available (it needs a Mac with Apple silicon, not a virtual machine), so BxOS runs much slower";
+		}
+		return "KVM is not available, so BxOS runs much slower: join the kvm group (sudo usermod -aG kvm $USER), then log out and in again; check that virtualization is on in the firmware settings";
 	}
 
 	/**
@@ -80,7 +96,7 @@ class {
 	 * @return { when, accel }: when is the text in QEMU's output that calls for it; both are "" when there is no retry.
 	 */
 	function retry( host ) {
-		if ( arguments.host.system == "windows" ) return { when: "Failed to enable nested virtualization", accel: "whpx,kernel-irqchip=off" };
+		if ( arguments.host.system == "windows" && arguments.host.hypervisor ) return { when: "Failed to enable nested virtualization", accel: "whpx,kernel-irqchip=off" };
 		return { when: "", accel: "" };
 	}
 

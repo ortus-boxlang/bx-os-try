@@ -588,9 +588,10 @@ mod tests {
         let _ = fs::remove_dir_all(&work);
     }
 
-    /// Real QEMU with the core's own plan, on Linux (CI installs qemu-system-x86 and ovmf; needs a display, so CI runs it under
-    /// xvfb-run): QEMU accepts every argument, QMP answers, the status port opens, and a stop ends it. The disk is blank, so there is no
-    /// guest to power off and the stop falls back to quit. Run with `cargo test -- --ignored real_qemu`.
+    /// Real QEMU with the core's own plan: QEMU accepts every argument, QMP answers, the status port opens, and a stop ends it. The
+    /// disk is blank, so there is no guest to power off and the stop falls back to quit. Linux: CI installs qemu-system-x86 and ovmf
+    /// and runs it under xvfb-run for the display. Windows and macOS: the bundled runtime, after scripts/fetch-runtime.sh, with TCG
+    /// when the host has no hypervisor (most CI runners). Run with `cargo test -- --ignored real_qemu`.
     #[test]
     #[ignore]
     fn real_qemu_runs_the_launch_plan() {
@@ -602,7 +603,8 @@ mod tests {
         let save = json!({ "image": image, "memoryMb": 2048, "cpus": 2, "gpu": "cpu", "ssh": true, "sshPort": unique_port() });
         let e: Value = serde_json::from_str(&crate::bx::call(&d, "settings save", &save.to_string()).unwrap()).unwrap();
         assert_eq!(e["ok"], true, "{e}");
-        let host = crate::host::info(Path::new("/nonexistent"));
+        // the app folder holds qemu/ once scripts/fetch-runtime.sh ran (Windows, macOS); Linux uses the system QEMU
+        let host = crate::host::info(Path::new(env!("CARGO_MANIFEST_DIR")));
         let e: Value = serde_json::from_str(&crate::bx::call(&d, "launch plan", &host.to_string()).unwrap()).unwrap();
         assert_eq!(e["ok"], true, "{e}");
         let (m, _) = machine(&work, Duration::from_secs(2));

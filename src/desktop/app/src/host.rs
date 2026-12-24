@@ -28,7 +28,7 @@ pub fn info(resources: &Path) -> Value {
         "timezone": timezone(),
         "appVersion": env!("CARGO_PKG_VERSION"),
         "path": path,
-        "kvm": system == "linux" && std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok(),
+        "hypervisor": hypervisor(),
         "qemuDir": resources.join("qemu").to_string_lossy(),
     });
     if system == "windows" {
@@ -36,6 +36,53 @@ pub fn info(resources: &Path) -> Value {
         out["ports"] = json!({ "qmp": qmp, "status": status });
     }
     out
+}
+
+/// Whether QEMU can use the host's hypervisor. Linux: this user can open /dev/kvm.
+#[cfg(target_os = "linux")]
+pub fn hypervisor() -> bool {
+    std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok()
+}
+
+/// Whether QEMU can use the host's hypervisor. macOS: the Hypervisor framework is supported (kern.hv_support is 1; 0 on Intel Macs
+/// without it and inside most virtual machines, such as CI runners).
+#[cfg(target_os = "macos")]
+pub fn hypervisor() -> bool {
+    run("sysctl", &["-n", "kern.hv_support"]) == "1"
+}
+
+/// Whether QEMU can use the host's hypervisor. Windows: the Windows Hypervisor Platform answers that a hypervisor is present.
+/// WinHvPlatform.dll exists only when that feature is on, so it is loaded at run time from System32 (linking it would stop the app
+/// from starting at all on a PC without it).
+#[cfg(windows)]
+pub fn hypervisor() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    /// WHvGetCapability(code, buffer, size, written) -> HRESULT.
+    type GetCapability = unsafe extern "system" fn(u32, *mut c_void, u32, *mut u32) -> i32;
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    const HYPERVISOR_PRESENT: u32 = 0; // WHvCapabilityCodeHypervisorPresent
+    let name: Vec<u16> = "WinHvPlatform.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let module = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module.is_null() {
+            return false;
+        }
+        let address = GetProcAddress(module, c"WHvGetCapability".as_ptr().cast());
+        if address.is_null() {
+            return false;
+        }
+        let get: GetCapability = std::mem::transmute(address);
+        // WHV_CAPABILITY is a union; for this code it holds a BOOL at the start. 64 aligned bytes are more than any member needs.
+        let mut buffer = [0u64; 8];
+        let mut written = 0u32;
+        let result = get(HYPERVISOR_PRESENT, buffer.as_mut_ptr().cast(), 64, &mut written);
+        result >= 0 && written >= 4 && (buffer[0] & 0xffff_ffff) != 0
+    }
 }
 
 /// The system's name and version, for example "Ubuntu 24.04.1 LTS" or "15.2".
@@ -114,5 +161,15 @@ mod tests {
         let e: Value = serde_json::from_str(&crate::bx::call("/tmp/tbx-host", "host line", &host.to_string()).unwrap()).unwrap();
         assert_eq!(e["ok"], true, "{e}");
         assert!(e["data"]["line"].as_str().unwrap().starts_with(&format!("host={}", host["system"].as_str().unwrap())));
+    }
+
+    #[test]
+    fn the_host_check_matches_the_hypervisor() {
+        let host = info(Path::new("/opt/try-bxos"));
+        assert_eq!(host["hypervisor"].as_bool(), Some(hypervisor()));
+        let e: Value = serde_json::from_str(&crate::bx::call("/tmp/tbx-host", "host check", &host.to_string()).unwrap()).unwrap();
+        assert_eq!(e["ok"], true, "{e}");
+        assert_eq!(e["data"]["hypervisor"], host["hypervisor"]);
+        assert_eq!(e["data"]["fix"] == "", hypervisor(), "{e}");
     }
 }

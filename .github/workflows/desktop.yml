@@ -1,36 +1,79 @@
 name: Desktop app (Try BxOS)
 
 # The app in src/desktop: the BoxLang core compiled to bytecode, the Lit interface, the Rust program (Tauri 2). Each system builds its
-# unsigned installers on its own. Signing, publishing and updates come later (src/desktop/README.md).
+# installers; Windows and macOS bundle their QEMU runtime (src/desktop/runtime.lock.json, scripts/fetch-runtime.sh) and boot it with the
+# app's own launch plan. Releases, the same flow as BxOS and the runtimes: development publishes X.Y.Z-snapshot+BUILD (S3 beta, the
+# rolling GitHub release app-snapshot); a merge to main releases X.Y.Z (S3 stable, tag app-vX.Y.Z, a GitHub release), then development
+# moves to the next minor (scripts/app-release.sh). The installers are unsigned (Windows) or ad-hoc signed (macOS) until the signing
+# secrets are in the organization.
 on:
   push:
     branches: [development, main]
-    paths: ['src/desktop/**', 'tests/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+    paths: ['src/desktop/**', 'tests/desktop/**', 'scripts/fetch-runtime*.sh', 'scripts/app-release*.sh', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
   pull_request:
     branches: [development]
-    paths: ['src/desktop/**', 'tests/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+    paths: ['src/desktop/**', 'tests/desktop/**', 'scripts/fetch-runtime*.sh', 'scripts/app-release*.sh', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
   workflow_dispatch:
 
+# a newer push cancels the older run of the same branch or pull request; a release (a push to main) is never cancelled
 concurrency:
   group: bxos-try-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    name: Version (a release from main, a snapshot from anything else)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.m.outputs.version }}
+      base_version: ${{ steps.m.outputs.base_version }}
+      build_version: ${{ steps.m.outputs.build_version }}
+      channel: ${{ steps.m.outputs.channel }}
+      tag: ${{ steps.m.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the release helper and the runtime fetch
+        run: |
+          sudo apt-get install -y zip >/dev/null
+          bash scripts/app-release-test.sh
+          bash scripts/fetch-runtime-test.sh
+      - name: Version metadata
+        id: m
+        run: |
+          args=(); [[ "$GITHUB_REF" == refs/heads/main ]] || args+=(--snapshot)
+          mkdir -p version-out
+          bash scripts/app-release.sh metadata "${args[@]}" --build-id "$GITHUB_RUN_NUMBER" --revision "$GITHUB_SHA" --json version-out/version.json >> "$GITHUB_OUTPUT"
+          cat version-out/version.json
+      - name: Refuse to replace a stable release, or to release with a beta runtime
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.m.outputs.tag }}
+        run: |
+          count="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq "[.[] | select(.ref == \"refs/tags/$RELEASE_TAG\")] | length")"
+          if [[ "$count" != 0 ]]; then echo "::error::Tag $RELEASE_TAG already exists. Merge the next development version before releasing."; exit 1; fi
+          if jq -e '[.runtimes[].channel] | any(. != "stable")' src/desktop/runtime.lock.json >/dev/null; then
+            echo "::error::src/desktop/runtime.lock.json follows a beta runtime. Pin the stable runtimes on development first: scripts/fetch-runtime.sh --pin stable"; exit 1
+          fi
+
   app:
     name: App (${{ matrix.name }} ${{ matrix.arch }})
+    needs: version
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, arch: x64, os: ubuntu-22.04 }
-          - { name: linux, arch: arm64, os: ubuntu-24.04-arm }
-          - { name: macos, arch: arm64, os: macos-latest }
-          - { name: windows, arch: x64, os: windows-latest }
+          - { name: linux, arch: x64, os: ubuntu-22.04, runtime: '' }
+          - { name: linux, arch: arm64, os: ubuntu-24.04-arm, runtime: '' }
+          - { name: macos, arch: arm64, os: macos-latest, runtime: macos-arm64 }
+          - { name: windows, arch: x64, os: windows-latest, runtime: windows-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -59,37 +102,198 @@ jobs:
           restore-keys: desktop-cargo-${{ matrix.name }}-${{ matrix.arch }}-
       - uses: ./.github/actions/matchbox
       - name: One version everywhere
+        working-directory: .
+        run: echo "version $(bash scripts/app-release.sh check)"
+      - name: QEMU runtime (a release needs a pinned stable runtime)
+        if: matrix.runtime != ''
+        working-directory: .
         run: |
-          v=$(node -p 'require("./app/tauri.conf.json").version')
-          [ "$(node -p 'require("./package.json").version')" = "$v" ] || { echo "package.json is not $v"; exit 1; }
-          grep -qx "version = \"$v\"" app/Cargo.toml || { echo "app/Cargo.toml is not $v"; exit 1; }
-          grep -q "return \"$v\";" bx/bxtryapp/util/Version.bx || { echo "bx/bxtryapp/util/Version.bx is not $v"; exit 1; }
-          echo "version $v"
-      - name: Core tests (settings, launch plan, host line, status check)
+          args=(); [[ "$GITHUB_REF" == refs/heads/main ]] && args+=(--require-stable)
+          bash scripts/fetch-runtime.sh ${{ matrix.runtime }} "${args[@]}"
+          cat src/desktop/app/qemu/.version
+      - name: Core tests (settings, launch plan, host check, host line, status check)
         working-directory: src/desktop/bx
         run: matchbox ../../../tests/desktop/core_test.bxs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run bx:build
-      - name: Rust tests (the compiled core through the app's loader, the QEMU supervisor against a fake QEMU)
+      - name: Rust tests (the compiled core through the app's loader, the host check, the QEMU supervisor against a fake QEMU)
         working-directory: src/desktop/app
         run: cargo test
-      - name: Real QEMU runs the launch plan
+      - name: Real QEMU runs the launch plan (Linux, system QEMU under KVM or TCG)
         if: matrix.name == 'linux' && matrix.arch == 'x64'
         working-directory: src/desktop/app
         run: |
           sudo apt-get install -y qemu-system-x86 ovmf xvfb
-          xvfb-run -a cargo test -- --ignored real_qemu
-      - name: Installers (unsigned)
+          xvfb-run -a cargo test -- --ignored real_qemu --nocapture
+      - name: The bundled QEMU runs the launch plan (WHPX or TCG on Windows, TCG on macOS runners)
+        if: matrix.runtime != ''
+        working-directory: src/desktop/app
+        run: cargo test -- --ignored real_qemu --nocapture
+      - name: Installers
         run: npx tauri build
+      - name: The bundle carries the QEMU runtime
+        if: matrix.runtime != ''
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.name }}" == macos ]]; then
+            app="$(find app/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
+            qemu="$app/Contents/Resources/qemu"
+            [[ -x "$qemu/bin/qemu-system-aarch64" && -f "$qemu/.version" ]] || { echo "::error::$app has no QEMU runtime"; exit 1; }
+            # HVF refuses a QEMU without the hypervisor entitlement: the runtime's ad-hoc signature must survive the bundling
+            codesign --verify --strict --verbose=2 "$qemu/bin/qemu-system-aarch64"
+            codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64" 2>&1 | tee entitlements.txt
+            grep -q 'com.apple.security.hypervisor' entitlements.txt || { echo "::error::the bundled QEMU lost its hypervisor entitlement"; exit 1; }
+            "$qemu/bin/qemu-system-aarch64" --version
+          else
+            [[ -f app/target/release/qemu/qemu-system-x86_64.exe && -f app/target/release/qemu/.version ]] || { echo "::error::the Windows build has no QEMU runtime"; exit 1; }
+            app/target/release/qemu/qemu-system-x86_64.exe --version
+          fi
+      - name: Collect the installers under release names
+        run: |
+          set -euo pipefail
+          mkdir -p ../../dist
+          base="try-bxos-$VERSION-${{ matrix.name }}-${{ matrix.arch }}"
+          while IFS= read -r file; do
+            case "$file" in
+              *-setup.exe) name="$base-setup.exe" ;;
+              *.AppImage) name="$base.AppImage" ;;
+              *) name="$base.${file##*.}" ;;
+            esac
+            cp "$file" "../../dist/$name"
+            (cd ../../dist && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } > "$name.sha-256")
+          done < <(find app/target/release/bundle \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -type f)
+          ls -la ../../dist
       - uses: actions/upload-artifact@v7
         with:
           name: try-bxos-${{ matrix.name }}-${{ matrix.arch }}
-          path: |
-            src/desktop/app/target/release/bundle/**/*.deb
-            src/desktop/app/target/release/bundle/**/*.rpm
-            src/desktop/app/target/release/bundle/**/*.AppImage
-            src/desktop/app/target/release/bundle/**/*.dmg
-            src/desktop/app/target/release/bundle/**/*.msi
-            src/desktop/app/target/release/bundle/**/*-setup.exe
+          path: dist/*
           if-no-files-found: error
+
+  publish:
+    name: Publish (S3 ${{ needs.version.outputs.channel }}, GitHub release ${{ needs.version.outputs.tag }})
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main')
+    needs: [version, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BASE_VERSION: ${{ needs.version.outputs.base_version }}
+      BUILD_VERSION: ${{ needs.version.outputs.build_version }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      TAG: ${{ needs.version.outputs.tag }}
+      SNAPSHOT: ${{ github.ref != 'refs/heads/main' }}
+      BASE_URL: https://downloads.ortussolutions.com/ortussolutions/bxos/try/app
+      HAS_S3: ${{ secrets.AWS_ACCESS_KEY != '' && secrets.AWS_ACCESS_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: try-bxos-*
+          path: assets
+          merge-multiple: true
+      - name: Lay out S3 (a snapshot replaces the last snapshot; a release folder is never touched again) and latest.json
+        run: |
+          set -euo pipefail
+          (cd assets && sha256sum -c ./*.sha-256)
+          mkdir -p "publish/$VERSION"
+          cp assets/* "publish/$VERSION/"
+          files='{}'
+          for file in assets/*; do
+            case "$file" in *.sha-256) continue ;; esac
+            name="${file##*/}"
+            files="$(jq --arg n "$name" --arg url "$BASE_URL/$VERSION/$name" --arg sha "$(cut -d' ' -f1 "$file.sha-256")" --argjson size "$(stat -c %s "$file")" \
+              '. + {($n): {url: $url, sha256: $sha, size: $size}}' <<< "$files")"
+          done
+          old="$(curl -fsSL "$BASE_URL/latest.json" || echo '{}')"
+          # the snapshot moves beta, a release moves stable
+          jq -n --argjson old "$old" --argjson files "$files" --arg c "$CHANNEL" --arg v "$VERSION" --arg b "$BUILD_VERSION" --arg r "$GITHUB_SHA" \
+            '$old + {($c): {version: $v, build: $b, revision: $r, files: $files}}' > publish/latest.json
+          cat publish/latest.json
+      - name: Upload to S3 (public-read, under ortussolutions/bxos/try/app)
+        if: env.HAS_S3 == 'true'
+        uses: jakejarvis/s3-sync-action@master
+        with:
+          args: --acl public-read --cache-control ${{ needs.version.outputs.channel == 'stable' && 'public,max-age=31536000,immutable' || 'no-cache' }} --exclude 'latest.json'
+        env:
+          AWS_S3_BUCKET: "downloads.ortussolutions.com"
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_ACCESS_SECRET }}
+          SOURCE_DIR: "publish"
+          DEST_DIR: "ortussolutions/bxos/try/app"
+      - name: Upload latest.json (never cached)
+        if: env.HAS_S3 == 'true'
+        uses: jakejarvis/s3-sync-action@master
+        with:
+          args: --acl public-read --cache-control no-cache --exclude '*' --include 'latest.json'
+        env:
+          AWS_S3_BUCKET: "downloads.ortussolutions.com"
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_ACCESS_SECRET }}
+          SOURCE_DIR: "publish"
+          DEST_DIR: "ortussolutions/bxos/try/app"
+      - name: No S3 secrets
+        if: env.HAS_S3 != 'true'
+        run: echo "::warning::AWS_ACCESS_KEY or AWS_ACCESS_SECRET is missing, so nothing went to S3"
+      - name: Refuse a superseded snapshot
+        if: env.SNAPSHOT == 'true'
+        run: |
+          head="$(git ls-remote origin refs/heads/development | cut -f1)"
+          # a newer push builds its own snapshot: leave the GitHub snapshot to it
+          if [[ "$head" != "$GITHUB_SHA" ]]; then echo "::notice::A newer development commit supersedes this snapshot"; echo "SUPERSEDED=true" >> "$GITHUB_ENV"; fi
+      - name: Release notes, and move the snapshot tag to this commit
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          kind="Release"; [[ "$SNAPSHOT" == true ]] && kind="Snapshot"
+          runtimes="$(jq -r '.runtimes | to_entries | map("\(.key): \(.value.channel)\(if .value.version then " " + .value.version else "" end)") | join(", ")' src/desktop/runtime.lock.json)"
+          printf '%s\n' "Try BxOS app $kind $BUILD_VERSION" "Revision: $GITHUB_SHA" '' \
+            "Installers for Windows x64 (msi, setup.exe), macOS arm64 (dmg) and Linux x64 and arm64 (deb, rpm, AppImage)." \
+            "Windows and macOS bundle the QEMU runtime ($runtimes); Linux uses the system QEMU." \
+            "Not signed yet: Windows SmartScreen and macOS Gatekeeper warn on first open." \
+            "S3 channel: $CHANNEL ($BASE_URL/latest.json)." > release_notes.md
+          if [[ "$SNAPSHOT" == true ]]; then
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            else
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            fi
+            # the rolling snapshot keeps only this build's files
+            for asset in $(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true); do gh release delete-asset "$TAG" "$asset" --yes; done
+          fi
+      - name: Publish the GitHub release
+        if: env.SUPERSEDED != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Try BxOS ${{ needs.version.outputs.build_version }}
+          body_path: release_notes.md
+          files: assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          draft: false
+          prerelease: ${{ github.ref != 'refs/heads/main' }}
+          make_latest: ${{ github.ref == 'refs/heads/main' }}
+      - name: Move development to the next minor, following the beta runtimes again
+        if: env.SNAPSHOT != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin development
+          git checkout -B prepare-next-release origin/development
+          next="$(bash scripts/app-release.sh bump --released-version "$BASE_VERSION")"
+          bash scripts/fetch-runtime.sh --pin beta
+          git add src/desktop
+          git commit -m "Prepare Try BxOS app v$next development snapshots"
+          git push origin HEAD:development
+      - name: Build the next-version snapshot
+        if: env.SNAPSHOT != 'true'
+        # a push made with the run's token starts no workflow, so start the development build by hand
+        run: gh workflow run desktop.yml --ref development

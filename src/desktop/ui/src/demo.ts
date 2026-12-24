@@ -51,6 +51,13 @@ export const demo = {
     }
   },
 
+  async hostCheck(): Promise<string> {
+    // ?tcg in the address shows the screen of a computer without a hypervisor
+    const tcg = new URLSearchParams(location.search).has("tcg");
+    const fix = tcg ? "KVM is not available, so BxOS runs much slower: join the kvm group (sudo usermod -aG kvm $USER), then log out and in again; check that virtualization is on in the firmware settings" : "";
+    return envelope("host check", true, 0, { hypervisor: !tcg, accelerator: tcg ? "tcg" : "kvm", fix });
+  },
+
   async start(): Promise<string> {
     const s = settings();
     if (!s.image) return envelope("launch plan", false, 4, {}, [], "Choose a BxOS image in Settings");
