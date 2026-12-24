@@ -70,6 +70,8 @@ struct Shared {
     stopping: AtomicBool,
     qmp_open: AtomicBool,
     generation: AtomicU64,
+    /// The QMP and status watchers of the current start, joined before a retry so a stale one cannot take the new QEMU's port.
+    watchers: Mutex<Vec<thread::JoinHandle<()>>>,
     events: Arc<dyn Events>,
     check: Check,
     powerdown_wait: Duration,
@@ -98,6 +100,7 @@ impl Machine {
                 stopping: AtomicBool::new(false),
                 qmp_open: AtomicBool::new(false),
                 generation: AtomicU64::new(0),
+                watchers: Mutex::new(Vec::new()),
                 events,
                 check,
                 powerdown_wait,
@@ -170,9 +173,10 @@ impl Machine {
             }
         });
         let (machine, socket) = (self.clone(), plan["sockets"]["qmp"].clone());
-        thread::spawn(move || machine.watch_qmp(generation, socket));
+        let qmp = thread::spawn(move || machine.watch_qmp(generation, socket));
         let (machine, socket) = (self.clone(), plan["sockets"]["status"].clone());
-        thread::spawn(move || machine.watch_status(generation, socket));
+        let status = thread::spawn(move || machine.watch_status(generation, socket));
+        *shared.watchers.lock().unwrap() = vec![qmp, status];
         let (machine, plan) = (self.clone(), plan.clone());
         thread::spawn(move || machine.wait_exit(generation, plan));
         Ok(())
@@ -356,6 +360,12 @@ impl Machine {
         let clean = code == Some(0) || self.shared.stopping.load(Ordering::SeqCst);
         if !clean && self.state().state == "starting" {
             if let Some(retry) = retry_plan(&plan, &Path::new(&work).join("qemu.log")) {
+                // QEMU is gone, so the watchers stop; wait for them: on Windows a connect to a closed port can take about 2 seconds
+                // and would otherwise land on the new QEMU, which listens on the same port
+                let watchers: Vec<_> = self.shared.watchers.lock().unwrap().drain(..).collect();
+                for watcher in watchers {
+                    let _ = watcher.join();
+                }
                 if self.spawn(&retry).is_ok() {
                     return;
                 }
