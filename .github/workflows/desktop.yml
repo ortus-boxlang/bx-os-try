@@ -5,10 +5,10 @@ name: Desktop app (Try BxOS)
 on:
   push:
     branches: [development, main]
-    paths: ['src/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+    paths: ['src/desktop/**', 'tests/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
   pull_request:
     branches: [development]
-    paths: ['src/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
+    paths: ['src/desktop/**', 'tests/desktop/**', '.github/workflows/desktop.yml', '.github/actions/matchbox/**']
   workflow_dispatch:
 
 concurrency:
@@ -65,12 +65,21 @@ jobs:
           grep -qx "version = \"$v\"" app/Cargo.toml || { echo "app/Cargo.toml is not $v"; exit 1; }
           grep -q "return \"$v\";" bx/bxtryapp/util/Version.bx || { echo "bx/bxtryapp/util/Version.bx is not $v"; exit 1; }
           echo "version $v"
+      - name: Core tests (settings, launch plan, host line, status check)
+        working-directory: src/desktop/bx
+        run: matchbox ../../../tests/desktop/core_test.bxs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run bx:build
-      - name: Rust tests (the compiled core through the app's loader)
+      - name: Rust tests (the compiled core through the app's loader, the QEMU supervisor against a fake QEMU)
         working-directory: src/desktop/app
         run: cargo test
+      - name: Real QEMU runs the launch plan
+        if: matrix.name == 'linux' && matrix.arch == 'x64'
+        working-directory: src/desktop/app
+        run: |
+          sudo apt-get install -y qemu-system-x86 ovmf xvfb
+          xvfb-run -a cargo test -- --ignored real_qemu
       - name: Installers (unsigned)
         run: npx tauri build
       - uses: actions/upload-artifact@v7

@@ -1,0 +1,61 @@
+/**
+ * A file system in memory with the methods of bxtryapp.util.FileSystem, for the core tests.
+ *
+ *     fs = new lib.FakeFileSystem().file( "/img/bxos.img" ).file( "/dev/kvm" );
+ */
+class {
+	/**
+	 * Creates an empty file system.
+	 *
+	 * @return The fake.
+	 */
+	function init() {
+		variables.files = {};
+		return this;
+	}
+
+	/**
+	 * Adds a file or folder.
+	 *
+	 * @param path The path.
+	 * @param text Its text.
+	 *
+	 * @return This.
+	 */
+	function file( path, text = "" ) { variables.files[ arguments.path ] = arguments.text; return this; }
+
+	/**
+	 * Every path and its text.
+	 *
+	 * @return A struct.
+	 */
+	function all() { return variables.files; }
+
+	/**
+	 * Fs.exists.
+	 *
+	 * @param path The path.
+	 *
+	 * @return True when it was added or written.
+	 */
+	function exists( path ) { return variables.files.keyExists( arguments.path ); }
+
+	/**
+	 * Fs.read.
+	 *
+	 * @param path The path.
+	 *
+	 * @return Its text.
+	 */
+	function read( path ) { return variables.files[ arguments.path ]; }
+
+	/**
+	 * Fs.write.
+	 *
+	 * @param path The path.
+	 * @param text The text.
+	 *
+	 * @return Nothing.
+	 */
+	function write( path, text ) { variables.files[ arguments.path ] = arguments.text; }
+}

@@ -8,12 +8,14 @@ class {
 	/**
 	 * Creates the router.
 	 *
-	 * @param dir The app's data folder.
+	 * @param directory The app's data folder.
+	 * @param fileSystem The file system the models use; "" for bxtryapp.util.FileSystem (tests hand in a fake).
 	 *
 	 * @return The router.
 	 */
-	function init( dir = "" ) {
-		variables.dir = arguments.dir;
+	function init( directory = "", fileSystem = "" ) {
+		variables.directory = arguments.directory;
+		variables.fileSystem = arguments.fileSystem;
 		return this;
 	}
 
@@ -22,7 +24,7 @@ class {
 	 *
 	 * @return An array of command words.
 	 */
-	function names() { return [ "version" ]; }
+	function names() { return [ "version", "settings get", "settings save", "launch plan", "host line", "status check" ]; }
 
 	/**
 	 * Makes the command for its words.
@@ -33,7 +35,12 @@ class {
 	 */
 	function make( command ) {
 		switch ( arguments.command ) {
-			case "version": return new bxtryapp.commands.Version( variables.dir );
+			case "version": return new bxtryapp.commands.Version( variables.directory, variables.fileSystem );
+			case "settings get": return new bxtryapp.commands.SettingsGet( variables.directory, variables.fileSystem );
+			case "settings save": return new bxtryapp.commands.SettingsSave( variables.directory, variables.fileSystem );
+			case "launch plan": return new bxtryapp.commands.LaunchPlan( variables.directory, variables.fileSystem );
+			case "host line": return new bxtryapp.commands.HostLine( variables.directory, variables.fileSystem );
+			case "status check": return new bxtryapp.commands.StatusCheck( variables.directory, variables.fileSystem );
 		}
 		return "";
 	}

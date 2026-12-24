@@ -1,0 +1,43 @@
+/**
+ * The base of every model under bxtryapp.models, as in bxos (bxos.core.BaseModel). A model holds the logic of one feature, never prints,
+ * and returns data or throws BxTryApp.Usage (bad input, exit 2) or BxTryApp.Precondition (the machine is not ready, exit 4). Every file
+ * access goes through variables.fileSystem (bxtryapp.util.FileSystem), so a test hands in a fake.
+ *
+ *     class extends="bxtryapp.core.BaseModel" {
+ *         function load() { return variables.fileSystem.exists( "/x" ); }
+ *     }
+ */
+abstract class {
+	/**
+	 * Creates the model.
+	 *
+	 * @param fileSystem The file system (bxtryapp.util.FileSystem or a fake with the same methods).
+	 * @param directory The app's data folder.
+	 *
+	 * @return The model.
+	 */
+	function init( fileSystem, directory = "" ) {
+		variables.fileSystem = arguments.fileSystem;
+		variables.directory = arguments.directory;
+		variables.checks = new bxtryapp.util.Checks();
+		return this;
+	}
+
+	/**
+	 * Throws a usage error (exit 2).
+	 *
+	 * @param message What is wrong with the input.
+	 *
+	 * @return Nothing; it throws.
+	 */
+	function usage( message ) { throw( type = "BxTryApp.Usage", message = arguments.message ); }
+
+	/**
+	 * Throws a precondition error (exit 4).
+	 *
+	 * @param message What is missing.
+	 *
+	 * @return Nothing; it throws.
+	 */
+	function precondition( message ) { throw( type = "BxTryApp.Precondition", message = arguments.message ); }
+}

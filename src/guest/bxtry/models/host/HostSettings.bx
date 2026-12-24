@@ -32,7 +32,7 @@ class extends="bxtry.core.BaseModel" {
 	 */
 	function rules() {
 		return {
-			"host": "windows|macos",
+			"host": "windows|macos|linux",
 			"host_version": "[A-Za-z0-9._+ -]{1,40}",
 			"app_version": "[0-9A-Za-z._+-]{1,40}",
 			"keyboard": variables.checks.pattern( "layout" ),

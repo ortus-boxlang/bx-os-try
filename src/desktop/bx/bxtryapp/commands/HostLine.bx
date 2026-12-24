@@ -1,0 +1,26 @@
+/**
+ * The bxostry.host credential line, from the host input and the saved settings.
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "The bxostry.host credential line, from the host input and the saved settings." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function run( input ) {
+		var checked = new bxtryapp.models.HostInfo( variables.fileSystem, variables.directory ).check( arguments.input );
+		var saved = new bxtryapp.models.Settings( variables.fileSystem, variables.directory ).get().settings;
+		var shared = new bxtryapp.models.LaunchPlan( variables.fileSystem, variables.directory ).share( checked.host, saved );
+		var line = new bxtryapp.models.HostLine( variables.fileSystem, variables.directory ).line( checked.host, saved, shared.on );
+		return bxtryapp.core.Outcome::say( { "line": line }, "ok", checked.warnings );
+	}
+}

@@ -1,0 +1,163 @@
+// The Try BxOS app core: settings, launch plan, host line, status check and the envelope.
+// Run from src/desktop/bx: matchbox ../../../tests/desktop/core_test.bxs
+t = new lib.Check( "Try BxOS core" );
+nl = chr( 10 );
+
+function env( fs, command, input = {} ) {
+	return jsonDeserialize( new bxtryapp.core.CommandRouter( "/data", fs ).run( command, isStruct( input ) ? jsonSerialize( input ) : input ) );
+}
+function has( list, text ) {
+	for ( var x in list ) if ( findNoCase( text, x ) ) return true;
+	return false;
+}
+function argAfter( args, flag, nth = 1 ) {
+	var seen = 0;
+	for ( var i = 1; i < args.len(); i++ ) if ( args[ i ] == flag ) { seen++; if ( seen == nth ) return args[ i + 1 ]; }
+	return "";
+}
+
+linux = { system: "linux", arch: "x86_64", version: "Ubuntu 24.04", keyboard: "us", locale: "en_US.UTF-8", timezone: "America/Chicago", appVersion: "0.1.0", path: [ "/usr/local/bin", "/usr/bin" ], kvm: true };
+function linuxFs() {
+	return new lib.FakeFileSystem().file( "/usr/bin/qemu-system-x86_64" ).file( "/usr/share/OVMF/OVMF_CODE_4M.fd" ).file( "/usr/share/OVMF/OVMF_VARS_4M.fd" ).file( "/img/bxos-try-x86_64.img" );
+}
+
+// ---- settings ----
+fs = new lib.FakeFileSystem();
+e = env( fs, "settings get" );
+t.check( "settings get: defaults when nothing is saved", e.ok && e.data.cpus == 4 && e.data.memoryMb == 4096 && e.data.gpu == "virgl" && e.data.ssh == false && e.data.image == "" );
+e = env( fs, "settings save", { image: "/img/bxos-try-x86_64.img", cpus: 6, ssh: true } );
+t.check( "settings save: writes machine.json", e.ok && fs.exists( "/data/machine.json" ) && e.data.cpus == 6 );
+e = env( fs, "settings get" );
+t.check( "settings get: reads what was saved", e.data.image == "/img/bxos-try-x86_64.img" && e.data.cpus == 6 && e.data.ssh == true && e.data.memoryMb == 4096 );
+before = fs.read( "/data/machine.json" );
+e = env( fs, "settings save", { cpus: 0, gpu: "metal", ssh: "yes", color: "red" } );
+t.check( "settings save: bad values are a usage error", !e.ok && e.exit == 2 && findNoCase( "cpus", e.error ) && findNoCase( "gpu", e.error ) && findNoCase( "ssh", e.error ) && findNoCase( "Unknown setting: color", e.error ) );
+t.check( "settings save: nothing is written when a value is bad", fs.read( "/data/machine.json" ) == before );
+fs.write( "/data/machine.json", "{broken" );
+e = env( fs, "settings get" );
+t.check( "settings get: a broken file gives the defaults and a warning", e.ok && e.data.cpus == 4 && has( e.warnings, "not a JSON object" ) );
+fs.write( "/data/machine.json", '{"cpus":999,"memoryMb":8192}' );
+e = env( fs, "settings get" );
+t.check( "settings get: a saved value that breaks its rule falls back", e.data.cpus == 4 && e.data.memoryMb == 8192 && has( e.warnings, "cpus" ) );
+
+// ---- launch plan: Linux ----
+fs = linuxFs();
+e = env( fs, "launch plan", linux );
+t.check( "launch plan: no image is a precondition", !e.ok && e.exit == 4 && findNoCase( "Choose a BxOS image", e.error ) );
+env( fs, "settings save", { image: "/img/missing.img" } );
+e = env( fs, "launch plan", linux );
+t.check( "launch plan: a missing image is a precondition", e.exit == 4 && findNoCase( "missing.img", e.error ) );
+env( fs, "settings save", { image: "/img/bxos-try-x86_64.img", ssh: true, sshPort: 2200 } );
+e = env( fs, "launch plan", linux );
+p = e.data;
+t.check( "launch plan: ok on Linux with KVM", e.ok && p.program == "/usr/bin/qemu-system-x86_64" && p.accelerator == "kvm" && p.gpu == "virgl" );
+t.check( "launch plan: q35, KVM and the host CPU", argAfter( p.args, "-machine" ) == "q35" && argAfter( p.args, "-accel" ) == "kvm" && argAfter( p.args, "-cpu" ) == "host" );
+t.check( "launch plan: the image as a virtio raw disk", argAfter( p.args, "-drive", 3 ) == "file=/img/bxos-try-x86_64.img,format=raw,if=virtio,discard=unmap" );
+t.check( "launch plan: OVMF code read-only and its own vars copy", argAfter( p.args, "-drive" ) == "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
+	&& argAfter( p.args, "-drive", 2 ) == "if=pflash,format=raw,file=/data/machine/vars.fd" && p.prepare.len() == 1 && p.prepare[ 1 ].from == "/usr/share/OVMF/OVMF_VARS_4M.fd" );
+t.check( "launch plan: the status port and QMP on Unix sockets", p.sockets.status.kind == "unix" && p.sockets.status.path == "/data/machine/status.sock"
+	&& argAfter( p.args, "-chardev" ) == "socket,id=trystatus,path=/data/machine/status.sock,server=on,wait=off"
+	&& argAfter( p.args, "-qmp" ) == "unix:/data/machine/qmp.sock,server=on,wait=off" );
+t.check( "launch plan: the virtio port is io.bxos.try.status", arrayFind( p.args, "virtserialport,chardev=trystatus,name=io.bxos.try.status" ) > 0 );
+t.check( "launch plan: SSH forwards the chosen port on loopback", argAfter( p.args, "-netdev" ) == "user,id=n0,hostfwd=tcp:127.0.0.1:2200-:22" );
+t.check( "launch plan: virgl uses virtio-vga-gl and a GL display", arrayFind( p.args, "virtio-vga-gl" ) > 0 && argAfter( p.args, "-display" ) == "gtk,gl=on" );
+t.check( "launch plan: the credential goes in SMBIOS type 11", argAfter( p.args, "-smbios" ) == "type=11,value=io.systemd.credential:bxostry.host=" & p.credential );
+t.check( "launch plan: the credential line", p.credential == "host=linux host_version=Ubuntu-24.04 app_version=0.1.0 keyboard=us locale=en_US.UTF-8 timezone=America/Chicago gpu=virgl ssh=1" );
+t.check( "launch plan: memory, CPUs and the serial log", argAfter( p.args, "-m" ) == "4096" && argAfter( p.args, "-smp" ) == "4" && argAfter( p.args, "-serial" ) == "file:/data/machine/serial.log" );
+fs.file( "/data/machine/vars.fd" );
+t.check( "launch plan: the vars copy is kept once it exists", env( fs, "launch plan", linux ).data.prepare.len() == 0 );
+
+fs = linuxFs();
+env( fs, "settings save", { image: "/img/a,b.qcow2", sharedFolder: "/home/sam/Work" } );
+fs.file( "/img/a,b.qcow2" ).file( "/home/sam/Work" );
+p = env( fs, "launch plan", linux ).data;
+t.check( "launch plan: commas in a path are doubled and qcow2 is detected", argAfter( p.args, "-drive", 3 ) == "file=/img/a,,b.qcow2,format=qcow2,if=virtio,discard=unmap" );
+t.check( "launch plan: the shared folder is attached and named in the credential", argAfter( p.args, "-virtfs" ) == "local,path=/home/sam/Work,mount_tag=hostshare,security_model=none,id=hs0" && findNoCase( "shared_folder=V29yaw", p.credential ) );
+
+fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-x86_64" ).file( "/usr/share/edk2/x64/OVMF_CODE.4m.fd" ).file( "/usr/share/edk2/x64/OVMF_VARS.4m.fd" ).file( "/img/x.img" );
+env( fs, "settings save", { image: "/img/x.img", sharedFolder: "/gone" } );
+slow = duplicate( linux );
+slow.kvm = false;
+e = env( fs, "launch plan", slow );
+t.check( "launch plan: Arch's firmware path is found", e.ok && argAfter( e.data.args, "-drive" ) contains "/usr/share/edk2/x64/OVMF_CODE.4m.fd" );
+t.check( "launch plan: without access to /dev/kvm it falls back to TCG with a warning", e.data.accelerator == "tcg" && argAfter( e.data.args, "-cpu" ) == "max" && has( e.warnings, "KVM is not available" ) );
+t.check( "launch plan: a missing shared folder is left out with a warning", arrayFind( e.data.args, "-virtfs" ) == 0 && has( e.warnings, "shared folder is missing" ) );
+
+fs = new lib.FakeFileSystem().file( "/img/x.img" );
+env( fs, "settings save", { image: "/img/x.img" } );
+e = env( fs, "launch plan", linux );
+t.check( "launch plan: no QEMU says what to install", e.exit == 4 && findNoCase( "qemu-system-x86", e.error ) );
+fs.file( "/usr/bin/qemu-system-x86_64" );
+e = env( fs, "launch plan", linux );
+t.check( "launch plan: no firmware says what to install", e.exit == 4 && findNoCase( "UEFI firmware", e.error ) );
+
+arm = duplicate( linux );
+arm.arch = "aarch64";
+fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-aarch64" ).file( "/usr/share/AAVMF/AAVMF_CODE.fd" ).file( "/usr/share/AAVMF/AAVMF_VARS.fd" ).file( "/img/a.img" );
+env( fs, "settings save", { image: "/img/a.img" } );
+p = env( fs, "launch plan", arm ).data;
+t.check( "launch plan: Linux on Arm uses virt, a virtio GPU and a USB keyboard", argAfter( p.args, "-machine" ) == "virt" && arrayFind( p.args, "virtio-gpu-gl-pci" ) > 0 && arrayFind( p.args, "usb-kbd" ) > 0 );
+
+// ---- launch plan: macOS and Windows ----
+mac = { system: "macos", arch: "aarch64", version: "15.2", keyboard: "us", qemuDir: "/Applications/Try BxOS.app/Contents/Resources/qemu" };
+fs = new lib.FakeFileSystem().file( "/img/a.img" ).file( mac.qemuDir & "/bin/qemu-system-aarch64" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-code.fd" ).file( mac.qemuDir & "/share/qemu/edk2-arm-vars.fd" );
+env( fs, "settings save", { image: "/img/a.img" } );
+e = env( fs, "launch plan", mac );
+p = e.data;
+t.check( "launch plan: macOS uses the bundled runtime and HVF", e.ok && p.program == mac.qemuDir & "/bin/qemu-system-aarch64" && p.accelerator == "hvf" && argAfter( p.args, "-accel" ) == "hvf" );
+t.check( "launch plan: macOS has no virgl: CPU graphics with a warning", p.gpu == "cpu" && argAfter( p.args, "-display" ) == "cocoa" && has( e.warnings, "virgl" ) && findNoCase( "gpu=cpu", p.credential ) );
+
+win = { system: "windows", arch: "x86_64", version: "11", qemuDir: "C:/Program Files/Try BxOS/qemu", ports: { qmp: 40100, status: 40101 } };
+fs = new lib.FakeFileSystem().file( "C:/img/a.img" ).file( win.qemuDir & "/qemu-system-x86_64.exe" ).file( win.qemuDir & "/share/edk2-x86_64-code.fd" ).file( win.qemuDir & "/share/edk2-i386-vars.fd" ).file( "C:/Work" );
+env( fs, "settings save", { image: "C:/img/a.img", sharedFolder: "C:/Work" } );
+e = env( fs, "launch plan", win );
+p = e.data;
+t.check( "launch plan: Windows uses WHPX", e.ok && p.accelerator == "whpx" && argAfter( p.args, "-accel" ) == "whpx,kernel-irqchip=off" );
+t.check( "launch plan: Windows talks over loopback TCP", p.sockets.qmp.kind == "tcp" && p.sockets.qmp.port == 40100 && argAfter( p.args, "-qmp" ) == "tcp:127.0.0.1:40100,server=on,wait=off"
+	&& argAfter( p.args, "-chardev" ) == "socket,id=trystatus,host=127.0.0.1,port=40101,server=on,wait=off" );
+t.check( "launch plan: Windows has no shared folder yet", arrayFind( p.args, "-virtfs" ) == 0 && has( e.warnings, "Shared folders need" ) );
+win2 = duplicate( win );
+win2.delete( "ports" );
+t.check( "launch plan: Windows needs the ports", env( fs, "launch plan", win2 ).exit == 2 );
+win2.arch = "aarch64";
+t.check( "launch plan: Windows on Arm is refused", env( fs, "launch plan", win2 ).exit == 4 );
+
+// ---- host input and host line ----
+t.check( "host: system is required", env( fs, "launch plan", { arch: "x86_64" } ).exit == 2 );
+t.check( "host: kvm must be a real boolean", new bxtryapp.models.HostInfo( fs ).check( { system: "linux", arch: "x86_64", kvm: "yes" } ).host.kvm == false );
+t.check( "host: a bad port is a usage error", env( fs, "launch plan", { system: "windows", arch: "x86_64", ports: { qmp: 80, status: 40101 } } ).exit == 2 );
+fs = new lib.FakeFileSystem();
+e = env( fs, "host line", { system: "linux", arch: "x86_64", keyboard: "US!", timezone: "../etc", locale: "$(reboot)" } );
+t.check( "host line: values the guest refuses are left out with warnings", e.ok && e.data.line == "host=linux gpu=virgl ssh=0" && e.warnings.len() == 3 );
+
+// ---- status check ----
+fs = new lib.FakeFileSystem();
+e = env( fs, "status check", { v: 1, type: "hello", side: "guest", package: "1.0.1-1", protocols: { status: [ 1 ] } } );
+t.check( "status check: the guest's hello", e.ok && e.data.kind == "hello" && e.data.package == "1.0.1-1" && e.data.status == 1 );
+e = env( fs, "status check", { v: 1, type: "hello", protocols: { status: [ 7 ] } } );
+t.check( "status check: a hello with no common version agrees on 0", e.ok && e.data.status == 0 );
+good = { v: 1, type: "status", bxos: "1.0.0-snapshot", package: "1.0.1-1", image: "1.0.0", snapshot: "2026-12-01", edition: "try", arch: "x86_64",
+	kernel: { running: "6.18.2-arch1-1", installed: "6.18.2-arch1-1" }, install: { result: "none", at: "" }, desktop: "ready", ports: [ "status", "clipboard" ], extra: "x" };
+e = env( fs, "status check", good );
+d = e.data;
+t.check( "status check: a good report is kept", e.ok && d.kind == "status" && d.bxos == "1.0.0-snapshot" && d.kernel.running == "6.18.2-arch1-1" && d.desktop == "ready" && d.ports.len() == 2 && d.dropped.len() == 0 );
+t.check( "status check: unknown fields are dropped", !d.keyExists( "extra" ) && !d.keyExists( "v" ) && !d.keyExists( "type" ) );
+bad = duplicate( good );
+bad.bxos = "<script>";
+bad.kernel = { running: repeatString( "9", 80 ) };
+bad.desktop = "pwned";
+bad.ports = [ "status", "../x" ];
+d = env( fs, "status check", bad ).data;
+t.check( "status check: bad values are blanked and listed", d.bxos == "" && d.kernel.running == "" && d.desktop == "" && d.ports.len() == 1
+	&& arrayFind( d.dropped, "bxos" ) && arrayFind( d.dropped, "kernel.running" ) && arrayFind( d.dropped, "desktop" ) && arrayFind( d.dropped, "ports" ) );
+t.check( "status check: no version is a usage error", env( fs, "status check", { type: "status" } ).exit == 2 );
+t.check( "status check: an unknown type is a usage error", env( fs, "status check", { v: 1, type: "rm" } ).exit == 2 );
+
+// ---- envelope ----
+e = env( fs, "version" );
+t.check( "envelope: schema, command, version, ok, exit, data, warnings", e.schema == 1 && e.command == "version" && e.ok && e.exit == 0 && isStruct( e.data ) && isArray( e.warnings ) );
+e = env( fs, "nope" );
+t.check( "envelope: an unknown command is usage with an error", !e.ok && e.exit == 2 && e.error == "Unknown command: nope" );
+t.check( "envelope: input that is not an object is usage", env( fs, "version", "[1]" ).exit == 2 && env( fs, "version", "{bad" ).exit == 2 );
+t.check( "router: names() lists every command make() knows", arrayEvery( new bxtryapp.core.CommandRouter( "/data", fs ).names(), ( n ) => !isSimpleValue( new bxtryapp.core.CommandRouter( "/data", fs ).make( n ) ) ) );
+t.done();

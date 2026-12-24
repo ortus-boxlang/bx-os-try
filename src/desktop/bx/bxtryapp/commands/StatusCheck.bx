@@ -1,0 +1,22 @@
+/**
+ * Checks one message from the guest's status port (the guest is untrusted).
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "Checks one message from the guest's status port (the guest is untrusted)." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The input struct.
+	 *
+	 * @return An Outcome struct.
+	 */
+	function run( input ) {
+		return bxtryapp.core.Outcome::say( new bxtryapp.models.GuestMessage( variables.fileSystem, variables.directory ).check( arguments.input ) );
+	}
+}

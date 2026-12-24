@@ -1,0 +1,107 @@
+/**
+ * What differs between hosts when starting QEMU: where the program and the UEFI firmware are, the accelerator, the machine, the display.
+ * Pure functions: bxtryapp.models.LaunchPlan checks the files and puts the arguments together.
+ */
+class {
+	/**
+	 * Where to look for the QEMU program, best first.
+	 *
+	 * @param host The checked host (bxtryapp.models.HostInfo).
+	 *
+	 * @return An array of paths.
+	 */
+	function programs( host ) {
+		var name = "qemu-system-" & arguments.host.arch;
+		if ( arguments.host.system == "windows" ) return [ arguments.host.qemuDir & "/" & name & ".exe" ];
+		if ( arguments.host.system == "macos" ) return [ arguments.host.qemuDir & "/bin/" & name ];
+		var out = [];
+		for ( var folder in arguments.host.path ) out.append( folder & "/" & name );
+		return out;
+	}
+
+	/**
+	 * Where to look for the UEFI firmware, best first: the read-only code and the template of the writable variables.
+	 *
+	 * @param host The checked host.
+	 *
+	 * @return An array of { code, vars }.
+	 */
+	function firmware( host ) {
+		var host = arguments.host;
+		if ( arguments.host.system == "windows" ) return [ { code: arguments.host.qemuDir & "/share/edk2-x86_64-code.fd", vars: arguments.host.qemuDir & "/share/edk2-i386-vars.fd" } ];
+		if ( arguments.host.system == "macos" ) return [ { code: arguments.host.qemuDir & "/share/qemu/edk2-aarch64-code.fd", vars: arguments.host.qemuDir & "/share/qemu/edk2-arm-vars.fd" } ];
+		if ( arguments.host.arch == "aarch64" ) {
+			return [
+				{ code: "/usr/share/AAVMF/AAVMF_CODE.fd", vars: "/usr/share/AAVMF/AAVMF_VARS.fd" },
+				{ code: "/usr/share/edk2/aarch64/QEMU_CODE.fd", vars: "/usr/share/edk2/aarch64/QEMU_VARS.fd" },
+				{ code: "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw", vars: "/usr/share/edk2/aarch64/vars-template-pflash.raw" },
+				{ code: "/usr/share/qemu/edk2-aarch64-code.fd", vars: "/usr/share/qemu/edk2-arm-vars.fd" }
+			];
+		}
+		return [
+			{ code: "/usr/share/OVMF/OVMF_CODE_4M.fd", vars: "/usr/share/OVMF/OVMF_VARS_4M.fd" },
+			{ code: "/usr/share/edk2/x64/OVMF_CODE.4m.fd", vars: "/usr/share/edk2/x64/OVMF_VARS.4m.fd" },
+			{ code: "/usr/share/edk2/ovmf/OVMF_CODE.fd", vars: "/usr/share/edk2/ovmf/OVMF_VARS.fd" },
+			{ code: "/usr/share/qemu/ovmf-x86_64-4m-code.bin", vars: "/usr/share/qemu/ovmf-x86_64-4m-vars.bin" },
+			{ code: "/usr/share/qemu/edk2-x86_64-code.fd", vars: "/usr/share/qemu/edk2-i386-vars.fd" }
+		];
+	}
+
+	/**
+	 * The accelerator arguments.
+	 *
+	 * @param host The checked host.
+	 * @param kvm Whether this user can open /dev/kvm (Linux).
+	 *
+	 * @return { name, args }: name is kvm, hvf, whpx or tcg.
+	 */
+	function accelerator( host, kvm = false ) {
+		if ( arguments.host.system == "macos" ) return { name: "hvf", args: [ "-accel", "hvf", "-cpu", "host" ] };
+		if ( arguments.host.system == "windows" ) return { name: "whpx", args: [ "-accel", "whpx,kernel-irqchip=off", "-cpu", "max" ] };
+		if ( arguments.kvm ) return { name: "kvm", args: [ "-accel", "kvm", "-cpu", "host" ] };
+		return { name: "tcg", args: [ "-accel", "tcg,thread=multi", "-cpu", "max" ] };
+	}
+
+	/**
+	 * The machine type.
+	 *
+	 * @param arch x86_64 or aarch64.
+	 *
+	 * @return q35 or virt.
+	 */
+	function machine( arch ) { return arguments.arch == "aarch64" ? "virt" : "q35"; }
+
+	/**
+	 * The GPU mode the host can give: virgl needs QEMU's OpenGL display, which only the Linux build has.
+	 *
+	 * @param system The host system.
+	 * @param wanted The gpu setting.
+	 *
+	 * @return virgl or cpu.
+	 */
+	function gpu( system, wanted ) { return arguments.system == "linux" && arguments.wanted == "virgl" ? "virgl" : "cpu"; }
+
+	/**
+	 * The display arguments.
+	 *
+	 * @param host The checked host.
+	 * @param gpu virgl or cpu (from gpu()).
+	 *
+	 * @return An array of arguments.
+	 */
+	function display( host, gpu ) {
+		var arm = arguments.host.arch == "aarch64";
+		var device = arguments.gpu == "virgl" ? ( arm ? "virtio-gpu-gl-pci" : "virtio-vga-gl" ) : ( arm ? "virtio-gpu-pci" : "virtio-vga" );
+		var ui = arguments.host.system == "macos" ? "cocoa" : ( arguments.gpu == "virgl" ? "gtk,gl=on" : "gtk" );
+		return [ "-device", device, "-display", ui ];
+	}
+
+	/**
+	 * A value inside a QEMU option list: QEMU reads a doubled comma as a comma.
+	 *
+	 * @param value The value.
+	 *
+	 * @return The value with each comma doubled.
+	 */
+	function optionValue( value ) { return replace( arguments.value, ",", ",,", "all" ); }
+}

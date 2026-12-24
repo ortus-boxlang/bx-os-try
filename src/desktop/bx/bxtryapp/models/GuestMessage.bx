@@ -1,0 +1,89 @@
+/**
+ * Checks a message from the guest's status port before the interface sees it: the guest is untrusted. Known fields are kept when they
+ * pass their rule and blanked when they do not; unknown fields are dropped.
+ *
+ *     hello  { kind: "hello", package, status: the version both sides speak (0 when none) }
+ *     status { kind: "status", bxos, package, image, snapshot, edition, arch, kernel: { running, installed }, install: { result, at },
+ *              desktop: "ready"|"login", ports: [ names ], dropped: [ keys that broke their rule ] }
+ */
+class extends="bxtryapp.core.BaseModel" {
+	/**
+	 * Checks one message.
+	 *
+	 * @param message The message, as the guest sent it ({ v, type, ... }).
+	 *
+	 * @return The checked message.
+	 */
+	function check( message ) {
+		if ( !variables.checks.whole( arguments.message.v ?: "", 1, 1 ) ) usage( "The guest's message has no version 1" );
+		var type = arguments.message.type ?: "";
+		if ( type == "hello" ) return hello( arguments.message );
+		if ( type == "status" ) return status( arguments.message );
+		usage( "Unknown message type from the guest" );
+	}
+
+	/**
+	 * Checks the guest's hello.
+	 *
+	 * @param message The message.
+	 *
+	 * @return { kind, package, status }.
+	 */
+	function hello( message ) {
+		var versions = isStruct( arguments.message.protocols ?: "" ) && isArray( arguments.message.protocols.status ?: "" ) ? arguments.message.protocols.status : [];
+		var agreed = 0;
+		for ( var v in versions ) if ( variables.checks.whole( v, 1, 1 ) ) agreed = 1;
+		return { "kind": "hello", "package": text( arguments.message, "package", "version", [] ), "status": agreed };
+	}
+
+	/**
+	 * Checks the guest's status report.
+	 *
+	 * @param message The message.
+	 *
+	 * @return The report with kind and dropped.
+	 */
+	function status( message ) {
+		var dropped = [];
+		var out = { "kind": "status" };
+		var plain = { "bxos": "version", "package": "version", "image": "version", "snapshot": "date", "edition": "name", "arch": "arch" };
+		for ( var key in plain ) out[ key ] = text( arguments.message, key, plain[ key ], dropped );
+		var kernel = isStruct( arguments.message.kernel ?: "" ) ? arguments.message.kernel : {};
+		out[ "kernel" ] = { "running": text( kernel, "running", "version", dropped, "kernel." ), "installed": text( kernel, "installed", "version", dropped, "kernel." ) };
+		var install = isStruct( arguments.message.install ?: "" ) ? arguments.message.install : {};
+		out[ "install" ] = { "result": text( install, "result", "name", dropped, "install." ), "at": text( install, "at", "date", dropped, "install." ) };
+		var desktop = arguments.message.desktop ?: "";
+		out[ "desktop" ] = "";
+		if ( isSimpleValue( desktop ) && ( desktop == "ready" || desktop == "login" ) ) out.desktop = desktop;
+		else if ( !isSimpleValue( desktop ) || len( desktop ) ) dropped.append( "desktop" );
+		out[ "ports" ] = [];
+		if ( isArray( arguments.message.ports ?: "" ) ) {
+			for ( var p in arguments.message.ports ) {
+				if ( variables.checks.matches( "name", p ) && out.ports.len() < 32 ) out.ports.append( p );
+				else if ( !arrayFind( dropped, "ports" ) ) dropped.append( "ports" );
+			}
+		}
+		out[ "dropped" ] = dropped;
+		return out;
+	}
+
+	/**
+	 * One text field.
+	 *
+	 * @param source The struct it is in.
+	 * @param key The field.
+	 * @param rule A name from bxtryapp.util.Checks.
+	 * @param dropped The list of keys that broke their rule; a bad value is added to it.
+	 * @param prefix What dropped names the key with, for example kernel.
+	 *
+	 * @return The value, or "" when it is missing or breaks the rule.
+	 */
+	function text( source, key, rule, dropped, prefix = "" ) {
+		if ( !arguments.source.keyExists( arguments.key ) ) return "";
+		var v = arguments.source[ arguments.key ];
+		if ( isSimpleValue( v ) && !len( toString( v ) ) ) return "";
+		if ( variables.checks.matches( arguments.rule, v ) ) return toString( v );
+		arguments.dropped.append( arguments.prefix & arguments.key );
+		return "";
+	}
+}

@@ -4,12 +4,12 @@
 /**
  * Runs one command of the core and returns its envelope.
  *
- * @param dir The app's data folder.
+ * @param directory The app's data folder.
  * @param command The command words, for example "version" or "settings get".
  * @param json The command's input as a JSON object, or "" for none.
  *
  * @return The envelope as JSON: { schema, command, version, ok, exit, data, warnings }.
  */
-function call( dir, command, json ) {
-	return new bxtryapp.core.CommandRouter( dir ).run( command, json );
+function call( directory, command, json ) {
+	return new bxtryapp.core.CommandRouter( directory ).run( command, json );
 }

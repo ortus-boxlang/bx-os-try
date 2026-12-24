@@ -82,6 +82,15 @@ class {
 	function hangup( fd ) { variables.fds[ arguments.fd ].eof = true; return this; }
 
 	/**
+	 * Makes the next read of a descriptor fail, as a connection the peer reset does (ECONNRESET).
+	 *
+	 * @param fd The descriptor.
+	 *
+	 * @return This.
+	 */
+	function reset( fd ) { variables.fds[ arguments.fd ].reset = true; return this; }
+
+	/**
 	 * Every command line run, spawned or written with put, in order.
 	 *
 	 * @return An array of lines.
@@ -283,6 +292,7 @@ class {
 	 */
 	function fill( fd ) {
 		var f = variables.fds[ arguments.fd ];
+		if ( f.keyExists( "reset" ) && f.reset ) throw( type = "BxTry.Io", message = "ioFill: Connection reset by peer" );
 		if ( f.inbox.len() ) {
 			var t = f.inbox[ 1 ];
 			f.inbox.deleteAt( 1 );

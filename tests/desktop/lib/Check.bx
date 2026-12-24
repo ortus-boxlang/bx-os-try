@@ -1,0 +1,104 @@
+/**
+ * The shared helpers of the Try BxOS app core tests (run from src/desktop/bx/: `cd src/desktop/bx && matchbox ../../../tests/desktop/NAME_test.bxs`).
+ * A trimmed copy of tests/guest/lib/Check.bx.
+ *
+ *     c = new lib.Check( "name" );  c.check( "label", ok );  ...  c.done();
+ *
+ * Prints "ok   LABEL" or "FAIL LABEL"; done() prints "NAME passed" (or the message given) and exits 1 when anything failed.
+ */
+class Check {
+	/**
+	 * Creates a checker.
+	 *
+	 * @param name The suite name done() prints.
+	 *
+	 * @return The checker.
+	 */
+	function init( name = "" ) {
+		variables.name = arguments.name;
+		variables.failures = 0;
+		variables.dirs = [];
+		return this;
+	}
+
+	/**
+	 * Prints one result.
+	 *
+	 * @param label What is checked.
+	 * @param ok Whether it holds.
+	 *
+	 * @return ok.
+	 */
+	function check( label, ok ) {
+		if ( arguments.ok ) println( "ok   " & arguments.label );
+		else { println( "FAIL " & arguments.label ); variables.failures = variables.failures + 1; }
+		return arguments.ok;
+	}
+
+	/**
+	 * How many checks failed.
+	 *
+	 * @return The count.
+	 */
+	function failures() { return variables.failures; }
+
+	/**
+	 * Removes scratch folders, then prints the result; exits 1 when anything failed.
+	 *
+	 * @param message The line to print instead of "NAME passed".
+	 *
+	 * @return Nothing.
+	 */
+	function done( message = "" ) {
+		for ( var d in variables.dirs ) if ( directoryExists( d ) ) directoryDelete( d, true );
+		if ( variables.failures > 0 ) { println( variables.failures & " failed" ); exit( 1 ); }
+		println( len( arguments.message ) ? arguments.message : variables.name & " passed" );
+	}
+
+	/**
+	 * A new empty scratch folder, removed by done().
+	 *
+	 * @return Its path.
+	 */
+	function tmp() {
+		var d = getTempDirectory() & "/bxos-test-" & replace( createUUID(), "-", "", "all" );
+		directoryCreate( d, true, true );
+		variables.dirs.append( d );
+		return d;
+	}
+
+
+	/**
+	 * Writes a file, creating its folders.
+	 *
+	 * @param path The file.
+	 * @param content The text.
+	 *
+	 * @return The path.
+	 */
+	function text( path, content = "" ) {
+		var dir = getDirectoryFromPath( arguments.path );
+		if ( len( dir ) && !directoryExists( dir ) ) directoryCreate( dir, true, true );
+		fileWrite( arguments.path, arguments.content );
+		return arguments.path;
+	}
+
+	/**
+	 * Writes an empty file.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The path.
+	 */
+	function touch( path ) { return text( arguments.path, "" ); }
+
+	/**
+	 * The text of a file.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The text.
+	 */
+	function read( path ) { return fileRead( arguments.path ); }
+
+}

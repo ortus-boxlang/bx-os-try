@@ -46,12 +46,14 @@
 				"section": "devel",
 				"depends": [
 					"qemu-system-x86 | qemu-system-arm",
-					"qemu-utils"
+					"qemu-system-gui",
+					"ovmf | qemu-efi-aarch64"
 				]
 			},
 			"rpm": {
 				"depends": [
-					"qemu-kvm"
+					"qemu-kvm",
+					"edk2-ovmf"
 				]
 			}
 		}

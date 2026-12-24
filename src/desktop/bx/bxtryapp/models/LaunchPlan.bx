@@ -1,0 +1,144 @@
+/**
+ * Everything the shell needs to start QEMU, with no side effects. The shell copies the files in prepare, starts program with args in
+ * workDir, then connects to the sockets.
+ *
+ *     LaunchPlan { program, args[], accel, gpu, sockets: { qmp, status }, credential, workDir, prepare: [ { from, to } ] }
+ *
+ * A socket is { kind: "unix", path } (Linux, macOS) or { kind: "tcp", host: "127.0.0.1", port } (Windows).
+ */
+class extends="bxtryapp.core.BaseModel" {
+	/**
+	 * Builds the plan.
+	 *
+	 * @param host The checked host (bxtryapp.models.HostInfo).
+	 * @param settings The Settings.
+	 *
+	 * @return { plan, warnings }.
+	 */
+	function plan( host, settings ) {
+		var qemu = new bxtryapp.util.Qemu();
+		var warnings = [];
+		if ( arguments.host.system == "windows" && arguments.host.arch != "x86_64" ) precondition( "Windows on Arm is not supported yet" );
+		if ( !len( arguments.settings.image ) ) precondition( "Choose a BxOS image in Settings" );
+		if ( !variables.fileSystem.exists( arguments.settings.image ) ) precondition( "The image is missing: " & arguments.settings.image );
+		var program = firstExisting( qemu.programs( host ) );
+		if ( !len( program ) ) {
+			if ( arguments.host.system == "linux" ) precondition( "QEMU is not installed: install qemu-system-" & ( arguments.host.arch == "aarch64" ? "arm" : "x86" ) & " (Debian, Ubuntu), qemu-full (Arch) or qemu-kvm (Fedora)" );
+			precondition( "The QEMU runtime is missing from " & arguments.host.qemuDir );
+		}
+		var firmware = {};
+		for ( var pair in qemu.firmware( host ) ) if ( variables.fileSystem.exists( pair.code ) && variables.fileSystem.exists( pair.vars ) ) { firmware = pair; break; }
+		if ( firmware.isEmpty() ) precondition( "The UEFI firmware is missing: install ovmf (Debian, Ubuntu) or edk2-ovmf (Arch, Fedora)" );
+
+		var work = variables.directory & "/machine";
+		var vars = work & "/vars.fd";
+		var prepare = variables.fileSystem.exists( vars ) ? [] : [ { from: firmware.vars, to: vars } ];
+		var accelerator = qemu.accelerator( host, arguments.host.system == "linux" && arguments.host.kvm );
+		if ( accelerator.name == "tcg" ) warnings.append( "KVM is not available, so BxOS runs much slower" );
+		var gpu = qemu.gpu( arguments.host.system, arguments.settings.gpu );
+		if ( gpu != arguments.settings.gpu ) warnings.append( "3D acceleration (virgl) needs a Linux host for now; using the CPU" );
+		var sockets = socketsFor( host, work );
+		var shared = share( host, settings );
+		if ( len( shared.warning ) ) warnings.append( shared.warning );
+		var attach = shared.on;
+		var credential = new bxtryapp.models.HostLine( variables.fileSystem, variables.directory ).line( host, settings, attach );
+		var format = lCase( listLast( arguments.settings.image, "." ) ) == "qcow2" ? "qcow2" : "raw";
+		var network = "user,id=n0" & ( arguments.settings.ssh ? ",hostfwd=tcp:127.0.0.1:" & arguments.settings.sshPort & "-:22" : "" );
+
+		var args = [ "-name", "Try BxOS", "-machine", qemu.machine( arguments.host.arch ) ];
+		args.append( accelerator.args, true );
+		args.append( [ "-smp", toString( arguments.settings.cpus ), "-m", toString( arguments.settings.memoryMb ) ], true );
+		args.append( [ "-drive", "if=pflash,format=raw,readonly=on,file=" & qemu.optionValue( firmware.code ), "-drive", "if=pflash,format=raw,file=" & qemu.optionValue( vars ) ], true );
+		args.append( [ "-drive", "file=" & qemu.optionValue( arguments.settings.image ) & ",format=" & format & ",if=virtio,discard=unmap" ], true );
+		args.append( qemu.display( host, gpu ), true );
+		args.append( [ "-device", "qemu-xhci", "-device", "usb-tablet" ], true );
+		if ( arguments.host.arch == "aarch64" ) args.append( [ "-device", "usb-kbd" ], true );
+		args.append( [ "-netdev", network, "-device", "virtio-net-pci,netdev=n0" ], true );
+		args.append( [ "-device", "virtio-serial-pci", "-chardev", chardev( "trystatus", sockets.status, qemu ), "-device", "virtserialport,chardev=trystatus,name=io.bxos.try.status" ], true );
+		args.append( [ "-qmp", qmpValue( sockets.qmp, qemu ) ], true );
+		args.append( [ "-smbios", "type=11,value=io.systemd.credential:bxostry.host=" & qemu.optionValue( credential ) ], true );
+		if ( attach ) args.append( [ "-virtfs", "local,path=" & qemu.optionValue( arguments.settings.sharedFolder ) & ",mount_tag=hostshare,security_model=none,id=hs0" ], true );
+		args.append( [ "-serial", "file:" & work & "/serial.log" ], true );
+
+		return {
+			plan: { "program": program, "args": args, "accelerator": accelerator.name, "gpu": gpu, "sockets": sockets, "credential": credential, "workDir": work, "prepare": prepare },
+			warnings: warnings
+		};
+	}
+
+	/**
+	 * Whether the shared folder is attached: it is set, the host can share it, and it exists.
+	 *
+	 * @param host The checked arguments.host.
+	 * @param settings The Settings.
+	 *
+	 * @return { on, warning }: warning is "" when there is nothing to say.
+	 */
+	function share( host, settings ) {
+		if ( !len( arguments.settings.sharedFolder ) ) return { on: false, warning: "" };
+		if ( arguments.host.system == "windows" ) return { on: false, warning: "Shared folders need a Linux or macOS host for now" };
+		if ( !variables.fileSystem.exists( arguments.settings.sharedFolder ) ) return { on: false, warning: "The shared folder is missing: " & arguments.settings.sharedFolder };
+		return { on: true, warning: "" };
+	}
+
+	/**
+	 * The QMP and status sockets: Unix sockets in workDir, or loopback TCP ports the shell picked on Windows.
+	 *
+	 * @param host The checked arguments.host.
+	 * @param work The work folder.
+	 *
+	 * @return { qmp, status }.
+	 */
+	function socketsFor( host, work ) {
+		if ( arguments.host.system == "windows" ) {
+			if ( !arguments.host.ports.keyExists( "qmp" ) || !arguments.host.ports.keyExists( "status" ) ) usage( "ports.qmp and ports.status are needed on Windows" );
+			return {
+				"qmp": { "kind": "tcp", "host": "127.0.0.1", "port": arguments.host.ports.qmp },
+				"status": { "kind": "tcp", "host": "127.0.0.1", "port": arguments.host.ports.status }
+			};
+		}
+		var out = { "qmp": { "kind": "unix", "path": arguments.work & "/qmp.sock" }, "status": { "kind": "unix", "path": arguments.work & "/status.sock" } };
+		// a Unix socket path has room for about 104 bytes (macOS) or 108 (Linux)
+		if ( len( out.status.path ) > 100 ) precondition( "The app'settings data folder path is too long for a socket: " & arguments.work );
+		return out;
+	}
+
+	/**
+	 * The -chardev value of a socket QEMU listens on.
+	 *
+	 * @param id The chardev id.
+	 * @param socket A socket from socketsFor().
+	 * @param qemu bxtryapp.util.Qemu.
+	 *
+	 * @return The value.
+	 */
+	function chardev( id, socket, qemu ) {
+		var where = arguments.socket.kind == "tcp" ? "host=" & arguments.socket.host & ",port=" & arguments.socket.port : "path=" & arguments.qemu.optionValue( arguments.socket.path );
+		return "socket,id=" & arguments.id & "," & where & ",server=on,wait=off";
+	}
+
+	/**
+	 * The -qmp value.
+	 *
+	 * @param socket A socket from socketsFor().
+	 * @param qemu bxtryapp.util.Qemu.
+	 *
+	 * @return The value.
+	 */
+	function qmpValue( socket, qemu ) {
+		var where = arguments.socket.kind == "tcp" ? "tcp:" & arguments.socket.host & ":" & arguments.socket.port : "unix:" & arguments.qemu.optionValue( arguments.socket.path );
+		return where & ",server=on,wait=off";
+	}
+
+	/**
+	 * The first path that exists.
+	 *
+	 * @param paths Paths, best first.
+	 *
+	 * @return The path, or "".
+	 */
+	function firstExisting( paths ) {
+		for ( var p in arguments.paths ) if ( variables.fileSystem.exists( p ) ) return p;
+		return "";
+	}
+}

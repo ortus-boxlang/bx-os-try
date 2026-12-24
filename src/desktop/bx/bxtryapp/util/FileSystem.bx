@@ -1,0 +1,36 @@
+/**
+ * The file system the models use. Tests hand in tests/desktop/lib/FakeFileSystem.bx instead, which has the same methods.
+ */
+class {
+	/**
+	 * Tells whether a file or folder exists.
+	 *
+	 * @param path The path.
+	 *
+	 * @return True when it exists.
+	 */
+	function exists( path ) { return fileExists( arguments.path ) || directoryExists( arguments.path ); }
+
+	/**
+	 * The text of a file.
+	 *
+	 * @param path The file.
+	 *
+	 * @return The text.
+	 */
+	function read( path ) { return fileRead( arguments.path ); }
+
+	/**
+	 * Writes a file, creating its folder.
+	 *
+	 * @param path The file.
+	 * @param text The text.
+	 *
+	 * @return Nothing.
+	 */
+	function write( path, text ) {
+		var parent = getDirectoryFromPath( arguments.path );
+		if ( len( parent ) && !directoryExists( parent ) ) directoryCreate( parent, true, true );
+		fileWrite( arguments.path, arguments.text );
+	}
+}
