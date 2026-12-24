@@ -24,7 +24,7 @@ class {
 	 *
 	 * @return An array of command words.
 	 */
-	function names() { return [ "version", "settings get", "settings save", "launch plan", "host line", "status check" ]; }
+	function names() { return [ "version", "settings get", "settings save", "launch plan", "host check", "host line", "status check" ]; }
 
 	/**
 	 * Makes the command for its words.
@@ -39,6 +39,7 @@ class {
 			case "settings get": return new bxtryapp.commands.SettingsGet( variables.directory, variables.fileSystem );
 			case "settings save": return new bxtryapp.commands.SettingsSave( variables.directory, variables.fileSystem );
 			case "launch plan": return new bxtryapp.commands.LaunchPlan( variables.directory, variables.fileSystem );
+			case "host check": return new bxtryapp.commands.HostCheck( variables.directory, variables.fileSystem );
 			case "host line": return new bxtryapp.commands.HostLine( variables.directory, variables.fileSystem );
 			case "status check": return new bxtryapp.commands.StatusCheck( variables.directory, variables.fileSystem );
 		}

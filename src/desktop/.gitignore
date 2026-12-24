@@ -3,3 +3,5 @@ ui/dist/
 bx/*.bxb
 app/target/
 app/gen/
+app/qemu/
+app/.qemu-unpack-*/

@@ -2,8 +2,9 @@
  * Checks what the shell knows about the host: the input of `launch plan` and `host line`.
  *
  *     { system: "windows"|"macos"|"linux", arch: "x86_64"|"aarch64", version, keyboard, keyboardVariant, locale, timezone, appVersion,
- *       path: [ folders to look for QEMU in (Linux) ], kvm: whether this user can open /dev/kvm (Linux), qemuDir: "the QEMU runtime
- *       (Windows, macOS)", ports: { qmp, status } (Windows) }
+ *       path: [ folders to look for QEMU in (Linux) ], hypervisor: whether QEMU can use the host's hypervisor (Linux: this user can open
+ *       /dev/kvm; macOS: kern.hv_support; Windows: the Windows Hypervisor Platform answers), qemuDir: "the QEMU runtime (Windows, macOS)",
+ *       ports: { qmp, status } (Windows) }
  *
  * system and arch are required. A wrong optional value is left out with a warning, so one odd host setting never stops the machine.
  */
@@ -19,7 +20,7 @@ class extends="bxtryapp.core.BaseModel" {
 		var warnings = [];
 		if ( !variables.checks.matches( "system", arguments.input.system ?: "" ) ) usage( "system must be windows, macos or linux" );
 		if ( !variables.checks.matches( "arch", arguments.input.arch ?: "" ) ) usage( "arch must be x86_64 or aarch64" );
-		var host = { "system": arguments.input.system, "arch": arguments.input.arch, "path": [], "kvm": false, "qemuDir": "", "ports": {} };
+		var host = { "system": arguments.input.system, "arch": arguments.input.arch, "path": [], "hypervisor": false, "qemuDir": "", "ports": {} };
 		var optional = { "version": "hostVersion", "keyboard": "layout", "keyboardVariant": "variant", "locale": "locale", "timezone": "zone", "appVersion": "appVersion" };
 		for ( var key in optional ) {
 			host[ key ] = "";
@@ -30,7 +31,7 @@ class extends="bxtryapp.core.BaseModel" {
 		}
 		if ( isArray( arguments.input.path ?: "" ) ) for ( var p in arguments.input.path ) if ( isSimpleValue( p ) && len( p ) ) host.path.append( p );
 		if ( isSimpleValue( arguments.input.qemuDir ?: [] ) ) host.qemuDir = arguments.input.qemuDir;
-		host.kvm = isBoolean( arguments.input.kvm ?: "" ) && !isNumeric( arguments.input.kvm ) && arguments.input.kvm == true;
+		host.hypervisor = isBoolean( arguments.input.hypervisor ?: "" ) && !isNumeric( arguments.input.hypervisor ) && arguments.input.hypervisor == true;
 		if ( isStruct( arguments.input.ports ?: "" ) ) {
 			for ( var name in [ "qmp", "status" ] ) {
 				if ( !arguments.input.ports.keyExists( name ) ) continue;

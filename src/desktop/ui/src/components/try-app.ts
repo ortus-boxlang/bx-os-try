@@ -21,6 +21,8 @@ export class TryApp extends LitElement {
   @state() private machine: MachineState = { state: "stopped", pid: null, startedAt: null, exit: null, guest: { hello: null, status: null } };
   @state() private error = "";
   @state() private warnings: string[] = [];
+  /** The fix when QEMU cannot use this computer's hypervisor ("" when it can); shown before BxOS starts. */
+  @state() private hostFix = "";
   @state() private busy = false;
   @state() private editing = false;
   @state() private now = Date.now();
@@ -115,8 +117,9 @@ export class TryApp extends LitElement {
 
   async connectedCallback() {
     super.connectedCallback();
-    const [version, settings, machine] = await Promise.all([api.version(), api.settings(), api.state()]);
+    const [version, settings, machine, host] = await Promise.all([api.version(), api.settings(), api.state(), api.hostCheck()]);
     if (version.ok) this.version = version.data.version;
+    if (host.ok) this.hostFix = host.data.fix;
     if (settings.ok) this.settings = settings.data;
     this.show(machine);
     await api.onState((s) => this.show(s));
@@ -133,7 +136,7 @@ export class TryApp extends LitElement {
     this.machine = machine;
     this.dataset.state = machine.state;
     if (machine.state !== "stopping") this.busy = false;
-    // launch warnings (no KVM, no virgl) are about the run that just ended
+    // launch warnings (no hypervisor, no virgl) are about the run that just ended
     if (machine.state === "stopped") this.warnings = [];
   }
 
@@ -205,6 +208,7 @@ export class TryApp extends LitElement {
                 ${this.error.includes("Settings") ? html`<button @click=${() => (this.editing = true)}>Open settings</button>` : nothing}</div>`
             : nothing}
           ${m.state === "crashed" && m.exit ? html`<div class="notice error">${icons.alert}<span>${m.exit.reason}${m.exit.code !== null ? ` (exit ${m.exit.code})` : ""}</span></div>` : nothing}
+          ${this.hostFix && !this.warnings.includes(this.hostFix) ? html`<div class="notice warn" data-test="host-fix">${icons.alert}<span>${this.hostFix}</span></div>` : nothing}
           ${this.warnings.map((w) => html`<div class="notice warn">${icons.alert}<span>${w}</span></div>`)}
         </section>
 

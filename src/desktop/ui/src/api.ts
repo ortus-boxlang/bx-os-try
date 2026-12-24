@@ -28,6 +28,9 @@ export type MachineState = {
   guest: { hello: GuestHello | null; status: GuestStatus | null };
 };
 
+/** Whether QEMU can use this computer's hypervisor (bx/bxtryapp/commands/HostCheck.bx); fix is "" when it can. */
+export type HostCheck = { hypervisor: boolean; accelerator: "kvm" | "hvf" | "whpx" | "tcg"; fix: string };
+
 export type LaunchPlan = { program: string; accelerator: string; gpu: string; credential: string; workDir: string };
 
 const inTauri = "__TAURI_INTERNALS__" in window;
@@ -43,6 +46,9 @@ export const api = {
   version: () => bx<VersionData>("version"),
   settings: () => bx<Settings>("settings get"),
   saveSettings: (values: Partial<Settings>) => bx<Settings>("settings save", values),
+
+  /** Whether QEMU can use this computer's hypervisor, and the fix when it cannot. */
+  hostCheck: async (): Promise<Envelope<HostCheck>> => JSON.parse(inTauri ? await invoke<string>("host_check") : await demo.hostCheck()),
 
   /** Starts the machine; the envelope is the core's launch plan, with its warnings or the reason it cannot start. */
   start: async (): Promise<Envelope<LaunchPlan>> => JSON.parse(inTauri ? await invoke<string>("machine_start") : await demo.start()),

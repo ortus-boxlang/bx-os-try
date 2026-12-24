@@ -1,0 +1,30 @@
+/**
+ * host check: what the start screen shows before BxOS starts: whether QEMU can use the host's hypervisor, the accelerator the launch
+ * plan picks, and the fix when it falls back to TCG.
+ */
+class extends="bxtryapp.core.BaseCommand" {
+	/**
+	 * Describes the command.
+	 *
+	 * @return { summary }.
+	 */
+	function describe() { return { summary: "Whether QEMU can use the host's hypervisor, the accelerator, and the fix when it cannot." }; }
+
+	/**
+	 * Runs the command.
+	 *
+	 * @param input The host input (bxtryapp.models.HostInfo).
+	 *
+	 * @return An Outcome with { hypervisor, accelerator, fix }: fix is "" when the hypervisor is used.
+	 */
+	function run( input ) {
+		var checked = new bxtryapp.models.HostInfo( variables.fileSystem, variables.directory ).check( arguments.input );
+		var qemu = new bxtryapp.util.Qemu();
+		var accelerator = qemu.accelerator( checked.host ).name;
+		return bxtryapp.core.Outcome::say(
+			{ "hypervisor": checked.host.hypervisor, "accelerator": accelerator, "fix": accelerator == "tcg" ? qemu.hypervisorFix( checked.host ) : "" },
+			"ok",
+			checked.warnings
+		);
+	}
+}

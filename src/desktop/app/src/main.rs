@@ -58,6 +58,13 @@ async fn machine_start(app: tauri::AppHandle, machine: tauri::State<'_, Machine>
     Ok(envelope)
 }
 
+/// Whether QEMU can use this computer's hypervisor, and the fix when it cannot: the core's `host check` envelope, for the start screen.
+#[tauri::command]
+async fn host_check(app: tauri::AppHandle) -> Result<String, String> {
+    let resources = app.path().resource_dir().unwrap_or_default();
+    core(data_dir(&app)?, "host check", host::info(&resources).to_string()).await
+}
+
 /// Stops the machine: the guest powers off, or QEMU quits at once with `force`.
 #[tauri::command]
 fn machine_stop(machine: tauri::State<'_, Machine>, force: bool) -> Result<(), String> {
@@ -79,7 +86,7 @@ fn main() {
             app.manage(Machine::new(Arc::new(WindowEvents(app.handle().clone())), check, Duration::from_secs(30)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![bx, machine_start, machine_stop, machine_state])
+        .invoke_handler(tauri::generate_handler![bx, host_check, machine_start, machine_stop, machine_state])
         .build(tauri::generate_context!())
         .expect("error while building Try BxOS");
     app.run(|handle, event| {

@@ -16,7 +16,7 @@ function argAfter( args, flag, nth = 1 ) {
 	return "";
 }
 
-linux = { system: "linux", arch: "x86_64", version: "Ubuntu 24.04", keyboard: "us", locale: "en_US.UTF-8", timezone: "America/Chicago", appVersion: "0.1.0", path: [ "/usr/local/bin", "/usr/bin" ], kvm: true };
+linux = { system: "linux", arch: "x86_64", version: "Ubuntu 24.04", keyboard: "us", locale: "en_US.UTF-8", timezone: "America/Chicago", appVersion: "0.1.0", path: [ "/usr/local/bin", "/usr/bin" ], hypervisor: true };
 function linuxFs() {
 	return new lib.FakeFileSystem().file( "/usr/bin/qemu-system-x86_64" ).file( "/usr/share/OVMF/OVMF_CODE_4M.fd" ).file( "/usr/share/OVMF/OVMF_VARS_4M.fd" ).file( "/img/bxos-try-x86_64.img" );
 }
@@ -79,10 +79,10 @@ t.check( "launch plan: Linux keeps the distribution's option ROMs, has no retry 
 fs = new lib.FakeFileSystem().file( "/usr/bin/qemu-system-x86_64" ).file( "/usr/share/edk2/x64/OVMF_CODE.4m.fd" ).file( "/usr/share/edk2/x64/OVMF_VARS.4m.fd" ).file( "/img/x.img" );
 env( fs, "settings save", { image: "/img/x.img", sharedFolder: "/gone" } );
 slow = duplicate( linux );
-slow.kvm = false;
+slow.hypervisor = false;
 e = env( fs, "launch plan", slow );
 t.check( "launch plan: Arch's firmware path is found", e.ok && argAfter( e.data.args, "-drive" ) contains "/usr/share/edk2/x64/OVMF_CODE.4m.fd" );
-t.check( "launch plan: without access to /dev/kvm it falls back to TCG with a warning", e.data.accelerator == "tcg" && argAfter( e.data.args, "-cpu" ) == "max" && has( e.warnings, "KVM is not available" ) );
+t.check( "launch plan: without access to /dev/kvm it falls back to TCG with a warning", e.data.accelerator == "tcg" && argAfter( e.data.args, "-cpu" ) == "max" && has( e.warnings, "KVM is not available" ) && has( e.warnings, "kvm group" ) );
 t.check( "launch plan: a missing shared folder is left out with a warning", arrayFind( e.data.args, "-fsdev" ) == 0 && has( e.warnings, "shared folder is missing" ) );
 
 fs = new lib.FakeFileSystem().file( "/img/x.img" );
@@ -105,7 +105,7 @@ e = env( fs, "launch plan", arm );
 t.check( "launch plan: QEMU 11.2's aarch64 variables name is found", e.ok && e.data.prepare[ 1 ].from == "/usr/share/qemu/edk2-aarch64-vars.fd" );
 
 // ---- launch plan: macOS and Windows ----
-mac = { system: "macos", arch: "aarch64", version: "15.2", keyboard: "us", qemuDir: "/Applications/Try BxOS.app/Contents/Resources/qemu" };
+mac = { system: "macos", arch: "aarch64", version: "15.2", keyboard: "us", hypervisor: true, qemuDir: "/Applications/Try BxOS.app/Contents/Resources/qemu" };
 fs = new lib.FakeFileSystem().file( "/img/a.img" ).file( mac.qemuDir & "/bin/qemu-system-aarch64" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-code.fd" ).file( mac.qemuDir & "/share/qemu/edk2-arm-vars.fd" ).file( "/Users/sam/Work" );
 env( fs, "settings save", { image: "/img/a.img", sharedFolder: "/Users/sam/Work" } );
 e = env( fs, "launch plan", mac );
@@ -119,7 +119,7 @@ t.check( "launch plan: the Mac user's shared files show as the guest user", argA
 fs.file( mac.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" );
 t.check( "launch plan: macOS prefers QEMU 11.2's variables name", env( fs, "launch plan", mac ).data.prepare[ 1 ].from == mac.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" );
 
-win = { system: "windows", arch: "x86_64", version: "11", qemuDir: "C:/Program Files/Try BxOS/qemu", ports: { qmp: 40100, status: 40101 } };
+win = { system: "windows", arch: "x86_64", version: "11", hypervisor: true, qemuDir: "C:/Program Files/Try BxOS/qemu", ports: { qmp: 40100, status: 40101 } };
 fs = new lib.FakeFileSystem().file( "C:/img/a.img" ).file( win.qemuDir & "/qemu-system-x86_64.exe" ).file( win.qemuDir & "/share/edk2-x86_64-code.fd" ).file( win.qemuDir & "/share/edk2-i386-vars.fd" ).file( "C:/Work" );
 env( fs, "settings save", { image: "C:/img/a.img", sharedFolder: "C:/Work" } );
 e = env( fs, "launch plan", win );
@@ -138,9 +138,33 @@ t.check( "launch plan: Windows needs the ports", env( fs, "launch plan", win2 ).
 win2.arch = "aarch64";
 t.check( "launch plan: Windows on Arm is refused", env( fs, "launch plan", win2 ).exit == 4 );
 
+macSlow = duplicate( mac );
+macSlow.hypervisor = false;
+fs = new lib.FakeFileSystem().file( "/img/a.img" ).file( mac.qemuDir & "/bin/qemu-system-aarch64" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-code.fd" ).file( mac.qemuDir & "/share/qemu/edk2-aarch64-vars.fd" );
+env( fs, "settings save", { image: "/img/a.img" } );
+e = env( fs, "launch plan", macSlow );
+t.check( "launch plan: macOS without the Hypervisor framework falls back to TCG and says it needs Apple silicon", e.ok && e.data.accelerator == "tcg"
+	&& argAfter( e.data.args, "-accel" ) == "tcg,thread=multi" && argAfter( e.data.args, "-cpu" ) == "max" && has( e.warnings, "Apple silicon" ) );
+winSlow = duplicate( win );
+winSlow.hypervisor = false;
+fs = new lib.FakeFileSystem().file( "C:/img/a.img" ).file( win.qemuDir & "/qemu-system-x86_64.exe" ).file( win.qemuDir & "/share/edk2-x86_64-code.fd" ).file( win.qemuDir & "/share/edk2-i386-vars.fd" );
+env( fs, "settings save", { image: "C:/img/a.img" } );
+e = env( fs, "launch plan", winSlow );
+t.check( "launch plan: Windows without the Hypervisor Platform falls back to TCG, with no WHPX retry and the fix", e.ok && e.data.accelerator == "tcg"
+	&& argAfter( e.data.args, "-accel" ) == "tcg,thread=multi" && e.data.retry.isEmpty() && has( e.warnings, "Windows Hypervisor Platform" ) );
+
+// ---- host check ----
+e = env( fs, "host check", win );
+t.check( "host check: WHPX when the Hypervisor Platform answers, and no fix", e.ok && e.data.hypervisor == true && e.data.accelerator == "whpx" && e.data.fix == "" );
+e = env( fs, "host check", winSlow );
+t.check( "host check: TCG with the Windows fix", e.ok && e.data.hypervisor == false && e.data.accelerator == "tcg" && findNoCase( "HypervisorPlatform", e.data.fix ) );
+t.check( "host check: Linux names the kvm group", findNoCase( "kvm group", env( fs, "host check", slow ).data.fix ) && env( fs, "host check", linux ).data.accelerator == "kvm" );
+t.check( "host check: macOS uses HVF, or says it needs Apple silicon", env( fs, "host check", mac ).data.accelerator == "hvf" && findNoCase( "Apple silicon", env( fs, "host check", macSlow ).data.fix ) );
+t.check( "host check: system is required", env( fs, "host check", { arch: "x86_64" } ).exit == 2 );
+
 // ---- host input and host line ----
 t.check( "host: system is required", env( fs, "launch plan", { arch: "x86_64" } ).exit == 2 );
-t.check( "host: kvm must be a real boolean", new bxtryapp.models.HostInfo( fs ).check( { system: "linux", arch: "x86_64", kvm: "yes" } ).host.kvm == false );
+t.check( "host: hypervisor must be a real boolean", new bxtryapp.models.HostInfo( fs ).check( { system: "linux", arch: "x86_64", hypervisor: "yes" } ).host.hypervisor == false );
 t.check( "host: a bad port is a usage error", env( fs, "launch plan", { system: "windows", arch: "x86_64", ports: { qmp: 80, status: 40101 } } ).exit == 2 );
 fs = new lib.FakeFileSystem();
 e = env( fs, "host line", { system: "linux", arch: "x86_64", keyboard: "US!", timezone: "../etc", locale: "$(reboot)" } );

@@ -1,0 +1,12 @@
+{
+	"schema": 1,
+	"note": "The QEMU runtimes the Windows and macOS installers bundle (scripts/fetch-runtime.sh). A beta entry follows the runtime's beta channel (its latest.json on S3), so development builds take each new runtime snapshot. A release from main needs a stable entry pinned to one version and its SHA-256: scripts/fetch-runtime.sh --pin stable writes them.",
+	"runtimes": {
+		"windows-x64": {
+			"channel": "beta"
+		},
+		"macos-arm64": {
+			"channel": "beta"
+		}
+	}
+}
