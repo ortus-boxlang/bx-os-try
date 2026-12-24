@@ -122,6 +122,14 @@ impl Machine {
                 bail!("BxOS is already {}", current.state);
             }
         }
+        self.spawn(plan)
+    }
+
+    /// Starts QEMU from the plan and the threads that watch it. The state becomes (or stays) "starting".
+    ///
+    /// * `plan` - The LaunchPlan from the core.
+    fn spawn(&self, plan: &Value) -> Result<()> {
+        let shared = &self.shared;
         let work = plan["workDir"].as_str().ok_or_else(|| anyhow!("the plan has no workDir"))?;
         let program = plan["program"].as_str().ok_or_else(|| anyhow!("the plan has no program"))?;
         let args: Vec<String> = plan["args"].as_array().ok_or_else(|| anyhow!("the plan has no args"))?
@@ -165,8 +173,8 @@ impl Machine {
         thread::spawn(move || machine.watch_qmp(generation, socket));
         let (machine, socket) = (self.clone(), plan["sockets"]["status"].clone());
         thread::spawn(move || machine.watch_status(generation, socket));
-        let (machine, folder) = (self.clone(), work.to_string());
-        thread::spawn(move || machine.wait_exit(generation, folder));
+        let (machine, plan) = (self.clone(), plan.clone());
+        thread::spawn(move || machine.wait_exit(generation, plan));
         Ok(())
     }
 
@@ -312,7 +320,8 @@ impl Machine {
     }
 
     /// Waits for QEMU to exit, then records how: stopped when asked to or when the guest powered off, crashed otherwise.
-    fn wait_exit(&self, generation: u64, work: String) {
+    fn wait_exit(&self, generation: u64, plan: Value) {
+        let work = plan["workDir"].as_str().unwrap_or_default().to_string();
         let code = loop {
             {
                 let mut guard = self.shared.child.lock().unwrap();
@@ -345,6 +354,13 @@ impl Machine {
         }
         let reason = self.shared.shutdown_reason.lock().unwrap().clone();
         let clean = code == Some(0) || self.shared.stopping.load(Ordering::SeqCst);
+        if !clean && self.state().state == "starting" {
+            if let Some(retry) = retry_plan(&plan, &Path::new(&work).join("qemu.log")) {
+                if self.spawn(&retry).is_ok() {
+                    return;
+                }
+            }
+        }
         let reason = if !reason.is_empty() {
             reason
         } else if clean {
@@ -361,6 +377,23 @@ impl Machine {
 }
 
 /// The last line of a file that is not blank.
+/// The plan to start again with, when QEMU failed at start in the way the plan's retry names (for example WHPX refusing nested
+/// virtualization). The retry plan has no retry of its own, so QEMU is started again at most once.
+///
+/// * `plan` - The plan QEMU was started with.
+/// * `log` - QEMU's output.
+fn retry_plan(plan: &Value, log: &Path) -> Option<Value> {
+    let when = plan["retry"]["when"].as_str().filter(|w| !w.is_empty())?;
+    let args = plan["retry"]["args"].as_array()?;
+    if !fs::read_to_string(log).ok()?.contains(when) {
+        return None;
+    }
+    let mut retry = plan.clone();
+    retry["args"] = Value::Array(args.clone());
+    retry["retry"] = json!({});
+    Some(retry)
+}
+
 fn last_line(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.chars().take(300).collect())
@@ -495,6 +528,34 @@ mod tests {
     }
 
     #[test]
+    fn a_start_refused_as_the_plan_foresaw_is_retried_once() {
+        let work = scratch("nested");
+        let (m, recorder) = machine(&work, Duration::from_secs(20));
+        let mut plan = fake_plan(&work, "nested");
+        let mut args = plan["args"].as_array().unwrap().clone();
+        args.push(json!("--color=never"));
+        plan["retry"] = json!({ "when": "Failed to enable nested virtualization", "args": args });
+        m.start(&plan).unwrap();
+        let current = wait_for(&m, "the status report", |s| s.state == "running" && s.guest.status["kind"] == "status");
+        assert_eq!(current.guest.hello["package"], "1.0.1-1");
+        let seen: Vec<String> = recorder.states.lock().unwrap().iter().map(|s| s.state.clone()).collect();
+        assert!(!seen.iter().any(|s| s == "crashed" || s == "stopped"), "the retry is quiet: {seen:?}");
+        m.stop(true).unwrap();
+        wait_for(&m, "stopped", |s| s.state == "stopped");
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_refused_start_without_a_retry_is_a_crash() {
+        let work = scratch("nested-once");
+        let (m, _) = machine(&work, Duration::from_secs(20));
+        m.start(&fake_plan(&work, "nested")).unwrap();
+        let current = wait_for(&m, "crashed", |s| s.state == "crashed");
+        assert!(current.exit.unwrap().reason.contains("nested virtualization"));
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
     fn a_guest_that_ignores_powerdown_is_quit() {
         let work = scratch("stubborn");
         let (m, _) = machine(&work, Duration::from_millis(500));
@@ -555,6 +616,11 @@ mod tests {
         let Ok(text) = fs::read_to_string("fake-qemu.json") else { return };
         let configuration: Value = serde_json::from_str(&text).unwrap();
         let mode = configuration["mode"].as_str().unwrap().to_string();
+        // like WHPX on a host that offers nested virtualization and then refuses it: fails unless started with the retry arguments
+        if mode == "nested" && !std::env::args().any(|a| a == "--color=never") {
+            eprintln!("whpx: Failed to enable nested virtualization");
+            std::process::exit(1);
+        }
         let qmp = listen(&configuration["qmp"]);
         let status = listen(&configuration["status"]);
         let log = Arc::new(Mutex::new(File::create("fake.log").unwrap()));
