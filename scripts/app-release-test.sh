@@ -25,11 +25,11 @@ check "the repository's version files agree" "$([[ "$current" =~ ^[0-9]+\.[0-9]+
 out="$(RELEASE_DATE=2026-12-24T00:00:00Z bash "$script" --root "$work" metadata --snapshot --build-id 17 --revision "$sha" --json "$work/v.json")"
 check "snapshot version" "$(value version "$out")" "$current-snapshot"
 check "snapshot build version" "$(value build_version "$out")" "$current-snapshot+17"
-check "snapshot channel and tag" "$(value channel "$out") $(value tag "$out")" "beta app-snapshot"
+check "snapshot channel and tag" "$(value channel "$out") $(value tag "$out")" "beta snapshot"
 check "build date" "$(value build_date "$out")" "2026-12-24T00:00:00Z"
 check "json is valid and matches" "$(jq -r .build_version "$work/v.json")" "$current-snapshot+17"
 out="$(bash "$script" --root "$work" metadata --build-id 18 --revision "$sha")"
-check "release version, channel and tag" "$(value version "$out") $(value channel "$out") $(value tag "$out")" "$current stable app-v$current"
+check "release version, channel and tag" "$(value version "$out") $(value channel "$out") $(value tag "$out")" "$current stable v$current"
 check "a non-numeric build ID is refused" "$(code bash "$script" --root "$work" metadata --build-id x --revision "$sha")" "2"
 check "a short revision is refused" "$(code bash "$script" --root "$work" metadata --build-id 1 --revision abc)" "2"
 

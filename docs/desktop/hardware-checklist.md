@@ -1,7 +1,7 @@
 # Try BxOS app: real-hardware checklist
 
 CI boots the bundled QEMU on GitHub's runners, which usually have no hypervisor (TCG). Before a release, check the installers on real
-machines. Use the installers from the GitHub release (`app-snapshot` or `app-vX.Y.Z`) and a Try image from the BxOS downloads.
+machines. Use the installers from the GitHub release (`snapshot` or `vX.Y.Z`) and a Try image from the BxOS downloads.
 
 Record each run: date, app build, machine, system version, and pass or fail with a note.
 

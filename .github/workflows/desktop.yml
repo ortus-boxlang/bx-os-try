@@ -3,7 +3,7 @@ name: Desktop app (Try BxOS)
 # The app in src/desktop: the BoxLang core compiled to bytecode, the Lit interface, the Rust program (Tauri 2). Each system builds its
 # installers; Windows and macOS bundle their QEMU runtime (src/desktop/runtime.lock.json, scripts/fetch-runtime.sh) and boot it with the
 # app's own launch plan. Releases, the same flow as BxOS and the runtimes: development publishes X.Y.Z-snapshot+BUILD (S3 beta, the
-# rolling GitHub release app-snapshot); a merge to main releases X.Y.Z (S3 stable, tag app-vX.Y.Z, a GitHub release), then development
+# rolling GitHub release snapshot); a merge to main releases X.Y.Z (S3 stable, tag vX.Y.Z, a GitHub release), then development
 # moves to the next minor (scripts/app-release.sh). The installers are unsigned (Windows) or ad-hoc signed (macOS) until the signing
 # secrets are in the organization.
 on:
