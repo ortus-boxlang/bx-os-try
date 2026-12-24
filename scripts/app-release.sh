@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Try BxOS app release versions, the same flow as BxOS and the runtimes: the app's base version (0.1.0) is in six places, kept equal;
-# development builds 0.1.0-snapshot+BUILD for the beta channel, a merge to main releases 0.1.0 on the stable channel with tag app-v0.1.0,
-# then development moves to the next minor (0.2.0). The guest package has its own lifecycle in this repository, hence the app- tags.
+# development builds 0.1.0-snapshot+BUILD for the beta channel, a merge to main releases 0.1.0 on the stable channel with tag v0.1.0,
+# then development moves to the next minor (0.2.0). Tags as in BxOS and the runtimes: snapshot and vX.Y.Z.
 #   scripts/app-release.sh check                                                          every version file agrees; prints the version
 #   scripts/app-release.sh metadata [--snapshot] --build-id N --revision SHA [--json FILE]   key=value lines for $GITHUB_OUTPUT
 #   scripts/app-release.sh bump --released-version X.Y.Z                                     every version file moves to the next minor
@@ -84,7 +84,7 @@ metadata() {
 	[[ "$revision" =~ ^[a-f0-9]{40}$ ]] || die "the revision must be a full Git commit SHA"
 	local base version channel tag
 	base="$(read_version)"
-	if [[ "$snapshot" == "yes" ]]; then version="$base-snapshot"; channel="beta"; tag="app-snapshot"; else version="$base"; channel="stable"; tag="app-v$base"; fi
+	if [[ "$snapshot" == "yes" ]]; then version="$base-snapshot"; channel="beta"; tag="snapshot"; else version="$base"; channel="stable"; tag="v$base"; fi
 	local lines=(
 		"base_version=$base"
 		"version=$version"
