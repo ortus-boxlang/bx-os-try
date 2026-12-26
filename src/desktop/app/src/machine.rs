@@ -619,6 +619,67 @@ mod tests {
         let _ = fs::remove_dir_all(&work);
     }
 
+    /// A real Try image, the whole way: the app's settings and launch plan boot it under KVM, the guest's bxos-try says hello and sends
+    /// its status report, then a screenshot and a clean power off. A published image stops at first boot (it asks for the name and the
+    /// password), so its report says `desktop: "login"`; "ready" counts too. The nightly workflow (.github/workflows/nightly.yml)
+    /// downloads the newest beta image and sets BXOS_TRY_IMAGE to it; without it the test does nothing. BXOS_TRY_OUT, when set, gets the
+    /// screenshot, the report and QEMU's log. Run with `BXOS_TRY_IMAGE=disk.img cargo test -- --ignored real_image --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_image_boots_and_meets_the_guest() {
+        let Ok(image) = std::env::var("BXOS_TRY_IMAGE") else {
+            eprintln!("BXOS_TRY_IMAGE is not set: no image to boot");
+            return;
+        };
+        let out = std::env::var("BXOS_TRY_OUT").map(std::path::PathBuf::from).unwrap_or_else(|_| scratch("image-out"));
+        fs::create_dir_all(&out).unwrap();
+        let work = scratch("image");
+        let data = work.join("data");
+        let d = data.to_string_lossy().to_string();
+        let save = json!({ "image": image, "memoryMb": 4096, "cpus": 2, "gpu": "cpu", "ssh": false });
+        let e: Value = serde_json::from_str(&crate::bx::call(&d, "settings save", &save.to_string()).unwrap()).unwrap();
+        assert_eq!(e["ok"], true, "{e}");
+        let host = crate::host::info(Path::new(env!("CARGO_MANIFEST_DIR")));
+        assert_eq!(host["hypervisor"], true, "the nightly needs KVM: {host}");
+        let e: Value = serde_json::from_str(&crate::bx::call(&d, "launch plan", &host.to_string()).unwrap()).unwrap();
+        assert_eq!(e["ok"], true, "{e}");
+        let (m, recorder) = machine(&work, Duration::from_secs(120));
+        let started = Instant::now();
+        m.start(&e["data"]).unwrap();
+        // up to 15 minutes: the first boot of an image grows the disk and starts every service once
+        let end = started + Duration::from_secs(900);
+        let current = loop {
+            let current = m.state();
+            if current.state == "crashed" || current.state == "stopped" || current.guest.status["kind"] == "status" || Instant::now() > end {
+                break current;
+            }
+            thread::sleep(Duration::from_secs(2));
+        };
+        let log = fs::read_to_string(data.join("machine/qemu.log")).unwrap_or_default();
+        let _ = fs::write(out.join("qemu.log"), &log);
+        let _ = fs::write(out.join("report.json"), serde_json::to_string_pretty(&json!({
+            "seconds": started.elapsed().as_secs(), "state": current, "reports": recorder.reports.lock().unwrap().clone()
+        })).unwrap());
+        // a picture of where it got to: the report comes as soon as the guest is up, so give the first-boot screen a moment to draw
+        thread::sleep(Duration::from_secs(45));
+        let shot = out.join("desktop.png");
+        let _ = m.qmp(json!({ "execute": "screendump", "arguments": { "filename": shot, "format": "png" } }));
+        thread::sleep(Duration::from_secs(3));
+        assert_eq!(current.state, "running", "QEMU ended: {current:?}\n{log}");
+        assert_eq!(current.guest.hello["side"], "guest", "no hello from bxos-try within 15 minutes: {current:?}");
+        assert_eq!(current.guest.status["kind"], "status", "no status report within 15 minutes: {current:?}");
+        let desktop = current.guest.status["desktop"].as_str().unwrap_or_default().to_string();
+        assert!(desktop == "login" || desktop == "ready", "the report has no desktop state: {current:?}");
+        eprintln!("bxos-try {} reported desktop {desktop} {} s after the start", current.guest.hello["package"], started.elapsed().as_secs());
+        m.stop(false).unwrap();
+        let end = Instant::now() + Duration::from_secs(180);
+        while !matches!(m.state().state.as_str(), "stopped" | "crashed") && Instant::now() < end {
+            thread::sleep(Duration::from_secs(1));
+        }
+        assert_eq!(m.state().state, "stopped", "the machine did not power off: {:?}", m.state());
+        let _ = fs::remove_dir_all(&work);
+    }
+
     /// A fake QEMU: the tests start this test binary with only this test selected, in a folder holding fake-qemu.json. It listens on
     /// the QMP and status sockets like QEMU with server=on, speaks enough QMP, and plays a guest on the status port. Modes: normal,
     /// lies (a report with bad values), crash (exits 3 after the report), stubborn (ignores system_powerdown).

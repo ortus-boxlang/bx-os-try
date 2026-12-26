@@ -112,7 +112,7 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 | D6 | Start screen and Settings in the BxOS look (done) |
 | D7 | The QEMU runtimes bundled for Windows and macOS, booted in CI; the hypervisor check and TCG fallback; releases (done) |
 | D8 | Signing: Developer ID and notarization (macOS), Authenticode (Windows), once the certificates are in the organization |
-| D9 | CI end to end on Linux under KVM with a Try image (nightly) |
+| D9 | Nightly end to end on Linux under KVM: the app boots the newest beta Try image and meets the guest (`.github/workflows/nightly.yml`, `real_image_boots_and_meets_the_guest`; done) |
 
 ## Notes
 

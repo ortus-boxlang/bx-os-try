@@ -1,0 +1,122 @@
+name: Nightly (the app boots a real Try image)
+
+# Every night after BxOS builds its Try images (bx-os try-images.yml, 04:17 UTC): the app from development downloads the newest beta
+# x86_64 Try image, boots it with its own settings and launch plan under KVM, and waits for the guest's bxos-try to say hello and send
+# its status report (machine::tests::real_image_boots_and_meets_the_guest). A published image stops at first boot, so the report says
+# desktop "login". The screenshot, the report and QEMU's log are kept as the artifact "nightly-image". Only Linux x64: the one GitHub
+# runner with KVM. An image build already tested green is not downloaded again (about 14 GB); a manual run always tests.
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: bxos-try-nightly
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGES: https://downloads.ortussolutions.com/ortussolutions/bxos/try/images
+
+jobs:
+  image:
+    name: The app boots the beta Try image (Linux x64, KVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: development
+      - name: The newest beta image
+        id: image
+        run: |
+          set -euo pipefail
+          entry="$(curl -fsSL "$IMAGES/latest.json" | jq -c '.beta.x86_64')"
+          [[ "$entry" != null ]] || { echo "::error::latest.json has no beta x86_64 image"; exit 1; }
+          url="$(jq -r .url <<<"$entry")"; sha="$(jq -r .sha256 <<<"$entry")"; build="$(jq -r .build <<<"$entry")"; version="$(jq -r .version <<<"$entry")"
+          # only from the BxOS downloads, with a checksum
+          [[ "$url" == "$IMAGES/"* && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::unexpected image entry: $entry"; exit 1; }
+          { echo "url=$url"; echo "sha=$sha"; echo "build=$build"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "beta x86_64: $version build $build ($(jq -r .size <<<"$entry") bytes)"
+      - name: Was this image build already tested green?
+        id: seen
+        uses: actions/cache/restore@v6
+        with:
+          path: nightly-seen
+          key: nightly-image-${{ steps.image.outputs.version }}-${{ steps.image.outputs.build }}
+          lookup-only: true
+      - name: Skip
+        if: steps.seen.outputs.cache-hit == 'true' && github.event_name == 'schedule'
+        run: echo "build ${{ steps.image.outputs.build }} of ${{ steps.image.outputs.version }} already passed; nothing new to test"
+      - name: Make room (the unpacked image takes about 16 GB)
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - name: Download, check and unpack the image (one stream, so the .zst is never kept)
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        env:
+          URL: ${{ steps.image.outputs.url }}
+          SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q zstd >/dev/null
+          mkdir -p "$RUNNER_TEMP/image"
+          curl -fsSL --retry 3 "$URL" | tee >(sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/image/sha") | zstd -d -q -o "$RUNNER_TEMP/image/bxos-try.img"
+          sleep 2
+          got="$(cat "$RUNNER_TEMP/image/sha")"
+          [[ "$got" == "$SHA" ]] || { echo "::error::checksum mismatch: got $got, latest.json says $SHA"; exit 1; }
+          echo "unpacked: $(du -h --apparent-size "$RUNNER_TEMP/image/bxos-try.img" | cut -f1) ($(du -h "$RUNNER_TEMP/image/bxos-try.img" | cut -f1) on disk)"
+      - uses: actions/setup-node@v7
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/desktop/package-lock.json
+      - name: Rust, the app's Linux packages, QEMU and KVM for the runner
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal && rustup default stable
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf qemu-system-x86 ovmf xvfb >/dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/cache@v6
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/desktop/app/target
+          key: desktop-cargo-linux-x64-${{ hashFiles('src/desktop/app/Cargo.lock') }}
+          restore-keys: desktop-cargo-linux-x64-
+      - uses: ./.github/actions/matchbox
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+      - name: Build the app's core
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        working-directory: src/desktop
+        run: npm ci && npm run bx:build
+      - name: The app boots the image and meets the guest
+        if: steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule'
+        working-directory: src/desktop/app
+        env:
+          BXOS_TRY_IMAGE: ${{ runner.temp }}/image/bxos-try.img
+          BXOS_TRY_OUT: ${{ github.workspace }}/nightly-out
+        run: xvfb-run -a cargo test -- --ignored real_image --nocapture
+      - uses: actions/upload-artifact@v7
+        if: always() && (steps.seen.outputs.cache-hit != 'true' || github.event_name != 'schedule')
+        with:
+          name: nightly-image
+          path: nightly-out
+          if-no-files-found: ignore
+      - name: Remember this image build passed
+        if: success() && steps.seen.outputs.cache-hit != 'true'
+        run: mkdir -p nightly-seen && echo "${{ steps.image.outputs.version }} build ${{ steps.image.outputs.build }}" > nightly-seen/passed
+      - uses: actions/cache/save@v6
+        if: success() && steps.seen.outputs.cache-hit != 'true'
+        with:
+          path: nightly-seen
+          key: nightly-image-${{ steps.image.outputs.version }}-${{ steps.image.outputs.build }}
