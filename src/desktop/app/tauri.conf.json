@@ -39,7 +39,7 @@
 		"category": "DeveloperTool",
 		"homepage": "https://github.com/ortus-boxlang/bx-os-try",
 		"shortDescription": "BxOS in a virtual machine.",
-		"longDescription": "Try BxOS runs BxOS, the BoxLang developer OS, in a virtual machine on your computer, connected to it: clipboard, time zone, keyboard and shared folders.",
+		"longDescription": "Try BxOS runs BxOS, the AI-first developer OS, in a virtual machine on your computer, connected to it: clipboard, time zone, keyboard and shared folders.",
 		"license": "Apache-2.0",
 		"linux": {
 			"deb": {
