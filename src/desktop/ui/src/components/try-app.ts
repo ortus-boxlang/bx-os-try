@@ -52,7 +52,7 @@ export class TryApp extends LitElement {
       .hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 28px; overflow: hidden; }
       .hero::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; background: var(--brand); opacity: 0.25;
         -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
-      .logo { position: relative; width: min(300px, 70%); margin-bottom: 6px; }
+      .logo { position: relative; width: min(170px, 48%); margin: 8px 0 14px; }
       .logo img { width: 100%; display: block; filter: drop-shadow(0 18px 40px rgba(0, 219, 255, 0.22)); transition: filter 0.6s; }
       .logo .glow { position: absolute; inset: 18% 22% 30%; border-radius: 50%; background: var(--brand); filter: blur(46px); opacity: 0; transition: opacity 0.8s; }
       :host([data-state="running"]) .logo .glow { opacity: 0.35; animation: breathe 4s ease-in-out infinite; }
@@ -193,9 +193,9 @@ export class TryApp extends LitElement {
       </header>
       <main>
         <section class="hero glass">
-          <div class="logo"><div class="glow"></div><img src="/brand/bxos-laptop.svg" alt="BxOS" /></div>
+          <div class="logo"><div class="glow"></div><img src="/brand/bxos-mark.svg" alt="BxOS" /></div>
           <h1>BxOS</h1>
-          <p class="tagline">The BoxLang developer OS, right here in a window.</p>
+          <p class="tagline">The AI-First Developer OS, right here in a window.</p>
           <span class="pill ${m.state}" data-test="state"><span class="dot"></span>${WORDS[m.state]}${this.uptime() ? html`<span class="uptime">${this.uptime()}</span>` : nothing}</span>
           <div class="actions">
             ${up
