@@ -25,7 +25,7 @@ check "the repository's version files agree" "$([[ "$current" =~ ^[0-9]+\.[0-9]+
 out="$(RELEASE_DATE=2026-12-24T00:00:00Z bash "$script" --root "$work" metadata --snapshot --build-id 17 --revision "$sha" --json "$work/v.json")"
 check "snapshot version" "$(value version "$out")" "$current-snapshot"
 check "snapshot build version" "$(value build_version "$out")" "$current-snapshot+17"
-check "snapshot channel and tag" "$(value channel "$out") $(value tag "$out")" "beta snapshot"
+check "snapshot channel and tag" "$(value channel "$out") $(value tag "$out")" "snapshot snapshot"
 check "build date" "$(value build_date "$out")" "2026-12-24T00:00:00Z"
 check "json is valid and matches" "$(jq -r .build_version "$work/v.json")" "$current-snapshot+17"
 out="$(bash "$script" --root "$work" metadata --build-id 18 --revision "$sha")"

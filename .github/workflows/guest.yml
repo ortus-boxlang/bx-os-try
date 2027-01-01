@@ -1,6 +1,6 @@
 name: Guest (bxos-try)
 # bxos-try, the guest side of the Try BxOS app (src/guest): tests, the native binary for x86_64 and aarch64, the Arch package, and the
-# [bxos-try] pacman repository on S3. Pushes to development (beta) and main (stable) publish; pull requests only build and test. The same
+# [bxos-try] pacman repository on S3. Pushes to development (snapshot) and main (stable) publish; pull requests only build and test. The same
 # approach and org secrets as bx-os (its jobs 4, 4b, 7 and 8): AWS_ACCESS_KEY, AWS_ACCESS_SECRET and BXOS_PKG_SIGNING_KEY.
 on:
   push:

@@ -92,11 +92,11 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 
 ## Runtimes and releases
 
-- `runtime.lock.json` names the runtime for each platform. A `beta` entry follows the runtime's beta channel (its `latest.json` on S3), so development builds take each new runtime snapshot. A release needs a `stable` entry pinned to a version, URL, SHA-256 and size: `scripts/fetch-runtime.sh --pin stable` writes them from the runtimes' stable channel.
+- `runtime.lock.json` names the runtime for each platform. A `snapshot` entry follows the runtime's snapshot channel (its `latest.json` on S3), so development builds take each new runtime snapshot. A release needs a `stable` entry pinned to a version, URL, SHA-256 and size: `scripts/fetch-runtime.sh --pin stable` writes them from the runtimes' stable channel.
 - `scripts/fetch-runtime.sh [windows-x64|macos-arm64]` checks the archive's SHA-256 and members, unpacks it to `app/qemu/` (gitignored) and writes `qemu/.version`. Run it before building on Windows or macOS: `build.rs` stops with that message when `app/qemu/` is missing.
 - `app/tauri.windows.conf.json` and `app/tauri.macos.conf.json` bundle `app/qemu/` as the `qemu` resource folder, where `host.rs` points `qemuDir`.
 - macOS: the runtime's QEMU is already signed ad-hoc with the `com.apple.security.hypervisor` entitlement; CI checks the signature and entitlement survive in the `.app`.
-- Releases follow BxOS and the runtimes (`scripts/app-release.sh`): every push to `development` publishes `X.Y.Z-snapshot+BUILD` (S3 `ortussolutions/bxos/try/app/`, channel `beta`, the rolling GitHub release `snapshot`); a merge to `main` releases `X.Y.Z` (channel `stable`, tag `vX.Y.Z`), then `development` moves to the next minor and back to the beta runtimes. A release refuses a beta runtime. The version is in six files; `scripts/app-release.sh check` says whether they agree.
+- Releases follow BxOS and the runtimes (`scripts/app-release.sh`): every push to `development` publishes `X.Y.Z-snapshot+BUILD` (S3 `ortussolutions/bxos/try/app/`, channel `snapshot`, the rolling GitHub release `snapshot`); a merge to `main` releases `X.Y.Z` (channel `stable`, tag `vX.Y.Z`), then `development` moves to the next minor and back to the snapshot runtimes. A release refuses a snapshot runtime. The version is in six files; `scripts/app-release.sh check` says whether they agree. Next to `latest.json`, a snapshot writes `version-snapshot.properties` and a release `version-latest.properties` (`version`, `buildDate`, `revision`), as BoxLang and MatchBox do.
 - Signing (Developer ID and notarization on macOS, Authenticode on Windows) comes once the certificates are in the organization's secrets.
 - Before a release, the real-hardware checklist: [docs/hardware-checklist.md](../../docs/desktop/hardware-checklist.md).
 
@@ -112,7 +112,7 @@ MachineState { state: "stopped"|"starting"|"running"|"stopping"|"crashed", pid, 
 | D6 | Start screen and Settings in the BxOS look (done) |
 | D7 | The QEMU runtimes bundled for Windows and macOS, booted in CI; the hypervisor check and TCG fallback; releases (done) |
 | D8 | Signing: Developer ID and notarization (macOS), Authenticode (Windows), once the certificates are in the organization |
-| D9 | Nightly end to end on Linux under KVM: the app boots the newest beta Try image and meets the guest (`.github/workflows/nightly.yml`, `real_image_boots_and_meets_the_guest`; done) |
+| D9 | Nightly end to end on Linux under KVM: the app boots the newest snapshot Try image and meets the guest (`.github/workflows/nightly.yml`, `real_image_boots_and_meets_the_guest`; done) |
 
 ## Notes
 

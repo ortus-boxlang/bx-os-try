@@ -99,7 +99,7 @@ The core's own tests run from `src/desktop/bx` with `matchbox ../../../tests/des
 
 ## Releases (planned)
 
-CI builds Windows and macOS on their own, signs them (notarization for macOS), and publishes to `https://downloads.ortussolutions.com/ortussolutions/bxos/try/app/` with SHA-256 checksums and update manifests. Two channels: stable (`main`) and beta (`development`). The app checks for updates and installs them after checking their signature.
+CI builds Windows and macOS on their own, signs them (notarization for macOS), and publishes to `https://downloads.ortussolutions.com/ortussolutions/bxos/try/app/` with SHA-256 checksums and update manifests. Two channels: stable (`main`) and snapshot (`development`). The app checks for updates and installs them after checking their signature.
 
 ## Plan
 
