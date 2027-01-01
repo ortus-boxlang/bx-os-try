@@ -622,7 +622,7 @@ mod tests {
     /// A real Try image, the whole way: the app's settings and launch plan boot it under KVM, the guest's bxos-try says hello and sends
     /// its status report, then a screenshot and a clean power off. A published image stops at first boot (it asks for the name and the
     /// password), so its report says `desktop: "login"`; "ready" counts too. The nightly workflow (.github/workflows/nightly.yml)
-    /// downloads the newest beta image and sets BXOS_TRY_IMAGE to it; without it the test does nothing. BXOS_TRY_OUT, when set, gets the
+    /// downloads the newest snapshot image and sets BXOS_TRY_IMAGE to it; without it the test does nothing. BXOS_TRY_OUT, when set, gets the
     /// screenshot, the report and QEMU's log. Run with `BXOS_TRY_IMAGE=disk.img cargo test -- --ignored real_image --nocapture`.
     #[test]
     #[ignore]

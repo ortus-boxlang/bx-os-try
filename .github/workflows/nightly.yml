@@ -1,6 +1,6 @@
 name: Nightly (the app boots a real Try image)
 
-# Every night after BxOS builds its Try images (bx-os try-images.yml, 04:17 UTC): the app from development downloads the newest beta
+# Every night after BxOS builds its Try images (bx-os try-images.yml, 04:17 UTC): the app from development downloads the newest snapshot
 # x86_64 Try image, boots it with its own settings and launch plan under KVM, and waits for the guest's bxos-try to say hello and send
 # its status report (machine::tests::real_image_boots_and_meets_the_guest). A published image stops at first boot, so the report says
 # desktop "login". The screenshot, the report and QEMU's log are kept as the artifact "nightly-image". Only Linux x64: the one GitHub
@@ -22,7 +22,7 @@ env:
 
 jobs:
   image:
-    name: The app boots the beta Try image (Linux x64, KVM)
+    name: The app boots the snapshot Try image (Linux x64, KVM)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults:
@@ -32,17 +32,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: development
-      - name: The newest beta image
+      - name: The newest snapshot image
         id: image
         run: |
           set -euo pipefail
-          entry="$(curl -fsSL "$IMAGES/latest.json" | jq -c '.beta.x86_64')"
-          [[ "$entry" != null ]] || { echo "::error::latest.json has no beta x86_64 image"; exit 1; }
+          entry="$(curl -fsSL "$IMAGES/latest.json" | jq -c '.snapshot.x86_64')"
+          [[ "$entry" != null ]] || { echo "::error::latest.json has no snapshot x86_64 image"; exit 1; }
           url="$(jq -r .url <<<"$entry")"; sha="$(jq -r .sha256 <<<"$entry")"; build="$(jq -r .build <<<"$entry")"; version="$(jq -r .version <<<"$entry")"
           # only from the BxOS downloads, with a checksum
           [[ "$url" == "$IMAGES/"* && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::unexpected image entry: $entry"; exit 1; }
           { echo "url=$url"; echo "sha=$sha"; echo "build=$build"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
-          echo "beta x86_64: $version build $build ($(jq -r .size <<<"$entry") bytes)"
+          echo "snapshot x86_64: $version build $build ($(jq -r .size <<<"$entry") bytes)"
       - name: Was this image build already tested green?
         id: seen
         uses: actions/cache/restore@v6

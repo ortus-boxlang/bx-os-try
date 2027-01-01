@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Puts the QEMU runtime the Windows or macOS installer bundles in src/desktop/app/qemu, from src/desktop/runtime.lock.json.
 #   scripts/fetch-runtime.sh [windows-x64|macos-arm64] [--require-stable]   fetch (default platform: this machine's)
-#   scripts/fetch-runtime.sh --pin stable|beta [PLATFORM...]                rewrite the lock (default: every platform in it)
-# A beta entry follows the runtime's beta channel: its latest.json on S3 names the archive and its SHA-256. A stable entry pins the
-# version, URL, SHA-256 and size; a release from main passes --require-stable, which refuses a beta entry. The archive is downloaded to
+#   scripts/fetch-runtime.sh --pin stable|snapshot [PLATFORM...]            rewrite the lock (default: every platform in it)
+# A snapshot entry follows the runtime's snapshot channel: its latest.json on S3 names the archive and its SHA-256. A stable entry pins the
+# version, URL, SHA-256 and size; a release from main passes --require-stable, which refuses a snapshot entry. The archive is downloaded to
 # build/downloads, checked against its SHA-256, listed (no absolute paths, no ..), unpacked to a scratch folder, checked for the files the
 # app runs, then moved into place with qemu/.version. Nothing happens when qemu/.version already names the same SHA-256.
 # Options: --lock FILE, --dest DIRECTORY, --downloads DIRECTORY. RUNTIME_BASE_URL changes where runtimes are looked up (tests).
@@ -51,20 +51,20 @@ sha256() {
 	if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-# The runtime's latest.json: { beta: {...}, stable: {...} }.
+# The runtime's latest.json: { snapshot: {...}, stable: {...} }.
 latest() {
 	curl -fsSL --retry 3 "$base_url/$1/latest.json" || die "cannot read $base_url/$1/latest.json"
 }
 
-# Rewrites the lock: stable pins what the runtime's stable channel names; beta follows the beta channel.
+# Rewrites the lock: stable pins what the runtime's stable channel names; snapshot follows the snapshot channel.
 pin_lock() {
-	[[ "$pin" == stable || "$pin" == beta ]] || die "--pin takes stable or beta"
+	[[ "$pin" == stable || "$pin" == snapshot ]] || die "--pin takes stable or snapshot"
 	[[ -n "$platforms" ]] || platforms="$(jq -r '.runtimes | keys | join(" ")' "$lock")"
 	local platform entry next
 	next="$(cat "$lock")"
 	for platform in $platforms; do
-		if [[ "$pin" == beta ]]; then
-			entry='{"channel":"beta"}'
+		if [[ "$pin" == snapshot ]]; then
+			entry='{"channel":"snapshot"}'
 		else
 			entry="$(latest "$platform" | jq -c '.stable // empty | {channel: "stable", version, url, sha256, size}')"
 			[[ -n "$entry" ]] || die "$platform has no stable runtime release yet"
@@ -83,13 +83,13 @@ resolve() {
 	[[ -n "$entry" ]] || die "$lock has no runtime for $platform"
 	channel="$(jq -r '.channel' <<< "$entry")"
 	case "$channel" in
-		beta)
-			[[ "$require_stable" == no ]] || die "$platform follows the beta channel: a release needs a pinned stable runtime (scripts/fetch-runtime.sh --pin stable)"
-			entry="$(latest "$platform" | jq -c '.beta // empty | {channel: "beta", version, build: .build.build_version, url, sha256, size}')"
-			[[ -n "$entry" ]] || die "$platform has no beta runtime yet"
+		snapshot)
+			[[ "$require_stable" == no ]] || die "$platform follows the snapshot channel: a release needs a pinned stable runtime (scripts/fetch-runtime.sh --pin stable)"
+			entry="$(latest "$platform" | jq -c '.snapshot // empty | {channel: "snapshot", version, build: .build.build_version, url, sha256, size}')"
+			[[ -n "$entry" ]] || die "$platform has no snapshot runtime yet"
 			;;
 		stable) entry="$(jq -c '{channel, version, build: .version, url, sha256, size}' <<< "$entry")" ;;
-		*) die "$platform: the channel must be beta or stable, not '$channel'" ;;
+		*) die "$platform: the channel must be snapshot or stable, not '$channel'" ;;
 	esac
 	jq -e --arg base "$base_url/$platform/" '(.url | type == "string" and startswith($base)) and (.sha256 | test("^[0-9a-f]{64}$"))
 		and (.size | type == "number")' <<< "$entry" >/dev/null || die "$platform: the runtime entry needs a URL under $base_url/$platform/, a SHA-256 and a size: $entry"
